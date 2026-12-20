@@ -6,7 +6,7 @@ import { ErrorState } from '../components/ui/ErrorState'
 
 export function ProtectedRoute({ children, allowedRoles = [] }) {
   const { isLoaded, isSignedIn } = useAuth()
-  const { data: currentUser, isLoading, isError, error, refetch } = useCurrentUser()
+  const { data: currentUser, isPending, isError, error, refetch } = useCurrentUser()
 
   if (!isLoaded) {
     return <LoadingScreen message="Checking authentication..." />
@@ -16,7 +16,7 @@ export function ProtectedRoute({ children, allowedRoles = [] }) {
     return <RedirectToSignIn />
   }
 
-  if (isLoading) {
+  if (isPending) {
     return <LoadingScreen message="Loading your profile..." />
   }
 

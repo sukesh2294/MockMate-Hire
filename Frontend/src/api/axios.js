@@ -1,13 +1,40 @@
 import axios from 'axios'
 
+const DEFAULT_API_BASE_URL = 'http://localhost:8000/api'
+
+export function normalizeApiBaseUrl(rawUrl) {
+  const cleaned = typeof rawUrl === 'string' ? rawUrl.trim().replace(/\/+$/, '') : ''
+  if (!cleaned) {
+    return DEFAULT_API_BASE_URL
+  }
+  return cleaned.endsWith('/api') ? cleaned : `${cleaned}/api`
+}
+
+export const API_BASE_URL = normalizeApiBaseUrl(import.meta.env?.VITE_API_URL)
+
 let tokenProvider = null
+const tokenProviderListeners = new Set()
+
+const notifyTokenProviderListeners = () => {
+  tokenProviderListeners.forEach((listener) => listener())
+}
 
 export const setAuthTokenProvider = (provider) => {
   tokenProvider = provider
+  notifyTokenProviderListeners()
+}
+
+export const hasAuthTokenProvider = () => tokenProvider !== null
+
+export const subscribeAuthTokenProvider = (listener) => {
+  tokenProviderListeners.add(listener)
+  return () => {
+    tokenProviderListeners.delete(listener)
+  }
 }
 
 export const api = axios.create({
-  baseURL: import.meta.env.VITE_API_URL || 'http://localhost:8000/api',
+  baseURL: API_BASE_URL,
   timeout: 20000,
   headers: {
     'Content-Type': 'application/json',

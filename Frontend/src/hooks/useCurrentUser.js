@@ -23,12 +23,18 @@
 //   )
 // }
 
+import { useSyncExternalStore } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useAuth } from '@clerk/clerk-react'
-import { api } from '../api/axios'
+import { api, hasAuthTokenProvider, subscribeAuthTokenProvider } from '../api/axios'
 
 export function useCurrentUser() {
   const { isLoaded, isSignedIn } = useAuth()
+  const tokenReady = useSyncExternalStore(
+    subscribeAuthTokenProvider,
+    hasAuthTokenProvider,
+    () => false,
+  )
 
   return useQuery({
     queryKey: ['currentUser'],
@@ -38,7 +44,7 @@ export function useCurrentUser() {
       return response.data
     },
 
-    enabled: isLoaded && isSignedIn,
+    enabled: isLoaded && isSignedIn && tokenReady,
     retry: 1,
     staleTime: 1000 * 60 * 2,
   })

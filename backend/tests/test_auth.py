@@ -61,3 +61,88 @@ async def test_no_public_recruiter_promotion_endpoint(api_client: AsyncClient, s
         headers={"X-Provisioning-Secret": "anything"},
     )
     assert res.status_code in {404, 405}
+
+
+@pytest.mark.asyncio
+async def test_unprefixed_me_route_is_not_exposed(api_client: AsyncClient):
+    res = await api_client.get("/me")
+    assert res.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_health_ping_routes(api_client: AsyncClient):
+    assert (await api_client.get("/api/health/ping")).status_code == 200
+    assert (await api_client.get("/health/ping")).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_me_requires_authentication(api_client: AsyncClient):
+    res = await api_client.get("/api/me")
+    assert res.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_me_rejects_invalid_jwt(api_client: AsyncClient):
+    res = await api_client.get("/api/me", headers={"Authorization": "Bearer not-a-valid-jwt"})
+    assert res.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_me_returns_authenticated_candidate_and_recruiter(
+    api_client: AsyncClient, seeded_users, set_auth_user
+):
+    set_auth_user(seeded_users["cand_a"])
+    cand_res = await api_client.get("/api/me")
+    assert cand_res.status_code == 200
+    assert cand_res.json()["id"] == seeded_users["cand_a"].id
+    assert cand_res.json()["role"] == "candidate"
+
+    set_auth_user(seeded_users["rec_a"])
+    rec_res = await api_client.get("/api/me")
+    assert rec_res.status_code == 200
+    assert rec_res.json()["id"] == seeded_users["rec_a"].id
+    assert rec_res.json()["role"] == "recruiter"
+
+
+@pytest.mark.asyncio
+async def test_me_provisions_missing_user_with_trusted_role(api_client: AsyncClient):
+    with patch(
+        "app.services.auth_service.verify_clerk_token",
+        new=AsyncMock(
+            return_value={
+                "sub": "clerk-new-candidate",
+                "email": "new.candidate@example.com",
+                "first_name": "New",
+                "last_name": "Candidate",
+                "unsafe_metadata": {"role": "recruiter"},
+            }
+        ),
+    ):
+        res = await api_client.get("/api/me", headers={"Authorization": "Bearer mocked-token"})
+    assert res.status_code == 200
+    body = res.json()
+    assert body["email"] == "new.candidate@example.com"
+    assert body["role"] == "candidate"
+
+
+@pytest.mark.asyncio
+async def test_me_rejects_token_missing_sub(api_client: AsyncClient):
+    with patch(
+        "app.services.auth_service.verify_clerk_token",
+        new=AsyncMock(return_value={"email": "no-sub@example.com"}),
+    ):
+        res = await api_client.get("/api/me", headers={"Authorization": "Bearer mocked-token"})
+    assert res.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_role_protected_endpoints_enforce_role(
+    api_client: AsyncClient, seeded_users, set_auth_user
+):
+    set_auth_user(seeded_users["cand_a"])
+    cand_hitting_recruiter = await api_client.get("/api/candidates/")
+    assert cand_hitting_recruiter.status_code == 403
+
+    set_auth_user(seeded_users["rec_a"])
+    rec_hitting_candidate = await api_client.get("/api/candidates/me/resumes")
+    assert rec_hitting_candidate.status_code == 403

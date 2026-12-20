@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
+import { API_BASE_URL } from '../../api/axios'
 
 const KEEP_ALIVE_INTERVAL = 10 * 60 * 1000
-const apiUrl = (import.meta.env.VITE_API_URL || 'http://localhost:8000/api').replace(/\/$/, '')
 
 function BackendKeepAlive() {
   useEffect(() => {
@@ -12,7 +12,7 @@ function BackendKeepAlive() {
       controller = new AbortController()
 
       try {
-        await fetch(`${apiUrl}/health/ping`, {
+        await fetch(`${API_BASE_URL}/health/ping`, {
           signal: controller.signal,
           cache: 'no-store',
         })

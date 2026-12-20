@@ -2,6 +2,7 @@ import { SignIn, SignedIn, SignedOut } from '@clerk/clerk-react'
 import { Link, Navigate, useLocation } from 'react-router-dom'
 import { AuthLayout } from '../../layouts/AuthLayout'
 import { Badge } from '../../components/ui/Badge'
+import { clerkAppearance } from '../../config/clerk'
 import { buildAuthPath, getRedirectUrlForRole, getRoleLabel, parseRoleFromSearch } from '../../utils/authRole'
 
 const SIGN_IN_PATH = '/auth/login'
@@ -14,11 +15,14 @@ export default function LoginPage() {
 
   return (
     <AuthLayout
+      badge={roleLabel ? <Badge variant="primary">{roleLabel}</Badge> : null}
       title="Welcome back"
-      subtitle={roleLabel ? `Sign in as ${roleLabel}` : 'Sign in to your MockMate account'}
+      subtitle={
+        roleLabel
+          ? `Sign in to your ${roleLabel.toLowerCase()} workspace on MockMate Hire`
+          : 'Sign in to continue to MockMate Hire'
+      }
     >
-      {roleLabel && <Badge variant="primary" className="mb-4">{roleLabel}</Badge>}
-
       <SignedIn>
         <Navigate to={redirectUrl} replace />
       </SignedIn>
@@ -30,12 +34,16 @@ export default function LoginPage() {
           signUpUrl={buildAuthPath('/auth/signup', role)}
           fallbackRedirectUrl={redirectUrl}
           forceRedirectUrl={redirectUrl}
+          appearance={clerkAppearance}
         />
       </SignedOut>
 
-      <p className="text-center text-sm text-text-muted mt-6">
+      <p className="text-center text-sm text-text-muted mt-5">
         Don&apos;t have an account?{' '}
-        <Link to={buildAuthPath('/auth/signup', role)} className="text-brand-primary font-medium hover:underline">
+        <Link
+          to={buildAuthPath('/auth/signup', role)}
+          className="text-brand-primary font-semibold hover:underline"
+        >
           Sign up
         </Link>
       </p>

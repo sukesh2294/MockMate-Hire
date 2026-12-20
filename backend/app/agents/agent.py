@@ -363,29 +363,27 @@
 #     )
 
 
-from dotenv import load_dotenv
-import os
-import json
-import asyncio
+import logging
 
-from livekit import agents
+import livekit.plugins.langchain.langgraph as lk_langgraph
 from livekit.agents import (
-    AgentSession,
     Agent,
-    inference,
-    room_io,
+    AgentSession,
+    AutoSubscribe,
+    JobContext,
     TurnHandlingOptions,
     WorkerOptions,
     cli,
-    AutoSubscribe,
-    JobContext,
+    inference,
 )
-from livekit.plugins import silero, langchain, openai, cartesia, deepgram
-import livekit.plugins.langchain.langgraph as lk_langgraph
+from livekit.plugins import langchain, silero
 
-load_dotenv()
-load_dotenv(".env")
-load_dotenv(".env.local")
+from app.ai.providers import build_livekit_stt, build_livekit_tts
+from app.core.config import settings
+
+logger = logging.getLogger(__name__)
+
+# Note: keep existing graph.py env behavior untouched until AI refactor sprint.
 
 # -----------------------------------------------------------------------------------
 # MONKEY-PATCH: Fix LiveKit LangChain Plugin ChoiceDelta Pydantic ValidationError
@@ -450,13 +448,15 @@ async def my_agent(ctx: JobContext):
     await ctx.connect(auto_subscribe=AutoSubscribe.AUDIO_ONLY)
     print(f"WebRTC connected successfully to: {ctx.room.name}")
 
-    # 2. Session ID parsing
+    # 2. Session ID parsing (supports practice, legacy -int-, and UUID-UUID room names)
     room_name = ctx.room.name
     is_practice = room_name.startswith("practice-")
     if is_practice:
         session_id = room_name.removeprefix("practice-")
     elif "-int-" in room_name:
         session_id = room_name.rsplit("-int-", 1)[0]
+    elif len(room_name) >= 73 and room_name[36] == "-":
+        session_id = room_name[:36]
     else:
         session_id = room_name
 
@@ -464,11 +464,12 @@ async def my_agent(ctx: JobContext):
     questions = []
 
     # 3. Database queries
+    from sqlalchemy import select
+
     from app.db.session import async_session
-    from app.models.session import InterviewSession
     from app.models.practice import PracticeSession
     from app.models.question import Question
-    from sqlalchemy import select
+    from app.models.session import InterviewSession
 
     try:
         async with async_session() as session_db:
@@ -515,19 +516,11 @@ async def my_agent(ctx: JobContext):
         questions_list=questions
     ))
 
-    # 5. STT & TTS Plugins
-    stt_plugin = (
-        deepgram.STT(model="nova-3")
-        if os.getenv("DEEPGRAM_API_KEY")
-        else inference.STT(model="deepgram/nova-3")
-    )
-
-    if os.getenv("DEEPGRAM_API_KEY"):
-        tts_plugin = deepgram.TTS(model="aura-helios-en")
-    elif os.getenv("CARTESIA_API_KEY"):
-        tts_plugin = cartesia.TTS(model="sonic", voice="79a125e8-cd45-4c13-8a67-188112f4dd22")
-    else:
-        tts_plugin = inference.TTS(model="cartesia/sonic-2")
+    # 5. STT & TTS Plugins (explicit Settings-driven provider selection; no silent overrides)
+    settings.validate_startup_config()
+    logger.info("Initializing voice agent plugins: %s", settings.safe_summary())
+    stt_plugin = build_livekit_stt(settings)
+    tts_plugin = build_livekit_tts(settings)
 
     vad_plugin = silero.VAD.load(
         min_speech_duration=0.1,

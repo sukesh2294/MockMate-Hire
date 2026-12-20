@@ -1,30 +1,40 @@
-import { useState, useEffect } from 'react'
-import { motion } from 'framer-motion'
+import { useState, useEffect, useCallback } from 'react'
 import { TrendingUp, Target, Award, AlertCircle, CheckCircle2, Calendar, ShieldCheck } from 'lucide-react'
 import { Card } from '../ui/Card'
 import { Badge } from '../ui/Badge'
 import { Spinner } from '../ui/Spinner'
+import { ErrorState } from '../ui/ErrorState'
 import { practiceService } from '../../services/api/practiceService'
 
 export function PracticeAnalytics() {
   const [analytics, setAnalytics] = useState(null)
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState(null)
+  const [refreshKey, setRefreshKey] = useState(0)
 
-  useEffect(() => {
-    fetchAnalytics()
+  const handleRetry = useCallback(() => {
+    setLoading(true)
+    setError(null)
+    setRefreshKey((k) => k + 1)
   }, [])
 
-  const fetchAnalytics = async () => {
-    setLoading(true)
-    try {
-      const data = await practiceService.getPracticeAnalytics()
-      setAnalytics(data)
-    } catch (err) {
-      console.error('Failed to fetch practice analytics:', err)
-    } finally {
-      setLoading(false)
+  useEffect(() => {
+    let active = true
+    practiceService
+      .getPracticeAnalytics()
+      .then((data) => {
+        if (active) setAnalytics(data)
+      })
+      .catch((err) => {
+        if (active) setError(err?.message || 'Failed to fetch practice analytics.')
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
     }
-  }
+  }, [refreshKey])
 
   if (loading) {
     return (
@@ -32,6 +42,10 @@ export function PracticeAnalytics() {
         <Spinner size="lg" />
       </div>
     )
+  }
+
+  if (error) {
+    return <ErrorState title="Analytics unavailable" message={error} onRetry={handleRetry} />
   }
 
   if (!analytics) return null
@@ -48,9 +62,7 @@ export function PracticeAnalytics() {
 
   return (
     <div className="space-y-6">
-      {/* Top Readiness Score & Key Stats Grid */}
       <div className="grid md:grid-cols-3 gap-4">
-        {/* Readiness Gauge Card */}
         <Card className="md:col-span-1 bg-gradient-to-br from-brand-primary/10 via-bg-card to-bg-surface border-brand-primary/20 flex flex-col justify-between p-6">
           <div>
             <div className="flex items-center justify-between mb-2">
@@ -76,7 +88,6 @@ export function PracticeAnalytics() {
           </div>
         </Card>
 
-        {/* Practice Stats Summary */}
         <div className="md:col-span-2 grid sm:grid-cols-2 gap-4">
           <Card className="flex flex-col justify-between">
             <div className="flex items-center justify-between">
@@ -96,7 +107,6 @@ export function PracticeAnalytics() {
             <p className="text-xs text-text-tertiary mt-1">Evaluated by AI Engine</p>
           </Card>
 
-          {/* Weak vs Strong Summary */}
           <Card className="sm:col-span-2 p-4 bg-bg-surface border-border-default space-y-3">
             <div className="grid grid-cols-2 gap-4 text-xs">
               <div className="space-y-1">
@@ -129,7 +139,6 @@ export function PracticeAnalytics() {
         </div>
       </div>
 
-      {/* Domain Proficiency Breakdown */}
       <Card className="space-y-4">
         <h3 className="text-base font-bold text-text-primary flex items-center gap-2">
           <Target className="w-4 h-4 text-brand-primary" /> Topic Proficiency Breakdown
@@ -155,7 +164,6 @@ export function PracticeAnalytics() {
         </div>
       </Card>
 
-      {/* Recent Practice Sessions */}
       {recent_sessions.length > 0 && (
         <Card className="space-y-4">
           <h3 className="text-base font-bold text-text-primary">Recent Practice Sessions</h3>

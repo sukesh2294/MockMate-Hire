@@ -16,6 +16,7 @@ import {
   CandidatePortalPage,
   CandidateDashboardPage,
   PracticeDashboardPage,
+  ResumeManagementPage,
   InterviewRoomPage,
   ReportsPage,
   ProfilePage,
@@ -58,11 +59,19 @@ export const router = createBrowserRouter([
       },
       {
         path: '/candidate/:id',
-        element: <LazyPage><CandidatePortalPage /></LazyPage>,
+        element: (
+          <ProtectedRoute allowedRoles={['candidate', 'recruiter']}>
+            <LazyPage><CandidatePortalPage /></LazyPage>
+          </ProtectedRoute>
+        ),
       },
       {
         path: '/interview/:id',
-        element: <LazyPage><InterviewRoomPage /></LazyPage>,
+        element: (
+          <ProtectedRoute allowedRoles={['candidate', 'recruiter']}>
+            <LazyPage><InterviewRoomPage /></LazyPage>
+          </ProtectedRoute>
+        ),
       },
       {
         element: (
@@ -78,6 +87,10 @@ export const router = createBrowserRouter([
           {
             path: '/candidate/practice',
             element: <LazyPage><PracticeDashboardPage /></LazyPage>,
+          },
+          {
+            path: '/candidate/resume',
+            element: <LazyPage><ResumeManagementPage /></LazyPage>,
           },
         ],
       },

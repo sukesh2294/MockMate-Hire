@@ -1,6 +1,8 @@
 # Ignore local environment files
 *.env
 *.env.local
+.env.*
+!.env.example
 
 # Ignore Python virtual environments
 .venv/
@@ -10,9 +12,25 @@
 node_modules/
 dist/
 
-# Ignore Python cache
+# Ignore Python cache & tool caches
 __pycache__/
 *.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Ignore local databases, uploads, vector stores, logs, and scratch scripts
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+backend/storage/
+**/chroma_store/
+backend/KMS/logs/
+backend/scratch/
 
 # Ignore system files
 .DS_Store

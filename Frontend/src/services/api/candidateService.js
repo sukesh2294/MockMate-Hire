@@ -19,4 +19,19 @@ export const candidateService = {
     })
     return response.data
   },
+
+  async getResumeVersions() {
+    const response = await api.get('/candidates/me/resumes')
+    return response.data
+  },
+
+  async getResumeVersionById(versionId) {
+    const response = await api.get(`/candidates/me/resumes/${versionId}`)
+    return response.data
+  },
+
+  async activateResumeVersion(versionId) {
+    const response = await api.put(`/candidates/me/resumes/${versionId}/activate`)
+    return response.data
+  },
 }

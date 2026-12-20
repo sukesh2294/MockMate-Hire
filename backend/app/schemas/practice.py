@@ -1,5 +1,6 @@
 from datetime import datetime
 from typing import Dict, List, Optional
+
 from pydantic import BaseModel, Field
 
 
@@ -24,9 +25,9 @@ class PracticeStartResponse(BaseModel):
 
 
 class PracticeAnswerSubmit(BaseModel):
-    session_id: str
-    question_text: str
-    candidate_answer: str
+    session_id: str = Field(..., min_length=1, max_length=128)
+    question_text: str = Field(..., min_length=1, max_length=2000)
+    candidate_answer: str = Field(..., min_length=1, max_length=10000)
 
 
 class PracticeEvaluationResponse(BaseModel):

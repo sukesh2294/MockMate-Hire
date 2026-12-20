@@ -1,41 +1,60 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { CheckCircle2, XCircle, Code, HelpCircle, ArrowRight, RotateCcw, Sparkles } from 'lucide-react'
 import { Card } from '../ui/Card'
 import { Button } from '../ui/Button'
 import { Badge } from '../ui/Badge'
 import { Spinner } from '../ui/Spinner'
+import { ErrorState } from '../ui/ErrorState'
 import { practiceService } from '../../services/api/practiceService'
 
 export function QuizFlashcards({ selectedTopic = 'Python Backend' }) {
   const [topic, setTopic] = useState(selectedTopic)
   const [quizzes, setQuizzes] = useState([])
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState(null)
   const [activeQuizIndex, setActiveQuizIndex] = useState(0)
   const [selectedOption, setSelectedOption] = useState(null)
   const [score, setScore] = useState(0)
+  const [refreshKey, setRefreshKey] = useState(0)
 
   const topics = ['Python Backend', 'Frontend', 'System Design', 'DSA', 'HR']
 
-  useEffect(() => {
-    fetchQuizzes(topic)
-  }, [topic])
-
-  const fetchQuizzes = async (top) => {
+  const handleTopicChange = (nextTopic) => {
+    setTopic(nextTopic)
     setLoading(true)
+    setError(null)
     setSelectedOption(null)
     setActiveQuizIndex(0)
     setScore(0)
-
-    try {
-      const data = await practiceService.getQuizzes(top)
-      setQuizzes(data.quizzes || [])
-    } catch (err) {
-      console.error('Failed to fetch quizzes:', err)
-    } finally {
-      setLoading(false)
-    }
   }
+
+  const handleRetry = useCallback(() => {
+    setLoading(true)
+    setError(null)
+    setSelectedOption(null)
+    setActiveQuizIndex(0)
+    setScore(0)
+    setRefreshKey((k) => k + 1)
+  }, [])
+
+  useEffect(() => {
+    let active = true
+    practiceService
+      .getQuizzes(topic)
+      .then((data) => {
+        if (active) setQuizzes(data.quizzes || [])
+      })
+      .catch((err) => {
+        if (active) setError(err?.message || 'Failed to fetch quizzes.')
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [topic, refreshKey])
 
   const currentQuiz = quizzes[activeQuizIndex]
 
@@ -62,12 +81,11 @@ export function QuizFlashcards({ selectedTopic = 'Python Backend' }) {
 
   return (
     <div className="space-y-6">
-      {/* Domain Selection Bar */}
       <div className="flex flex-wrap items-center gap-2 pb-2 border-b border-border-default">
         {topics.map((t) => (
           <button
             key={t}
-            onClick={() => setTopic(t)}
+            onClick={() => handleTopicChange(t)}
             className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
               topic === t
                 ? 'bg-brand-primary text-white shadow-sm'
@@ -83,13 +101,14 @@ export function QuizFlashcards({ selectedTopic = 'Python Backend' }) {
         <div className="py-12 flex justify-center items-center">
           <Spinner size="lg" />
         </div>
+      ) : error ? (
+        <ErrorState title="Could not load quizzes" message={error} onRetry={handleRetry} />
       ) : quizzes.length === 0 ? (
         <Card className="text-center py-8 text-text-tertiary">
           No quiz items available for {topic}. Select another domain.
         </Card>
       ) : (
         <Card className="space-y-6 bg-bg-card border-border-default">
-          {/* Top header stats */}
           <div className="flex items-center justify-between pb-4 border-b border-border-default">
             <div className="flex items-center gap-2">
               <Badge variant="primary" className="text-xs">
@@ -113,7 +132,6 @@ export function QuizFlashcards({ selectedTopic = 'Python Backend' }) {
             </span>
           </div>
 
-          {/* Question & Snippet */}
           <div className="space-y-3">
             <h3 className="text-base font-semibold text-text-primary">
               {currentQuiz.question}
@@ -126,7 +144,6 @@ export function QuizFlashcards({ selectedTopic = 'Python Backend' }) {
             )}
           </div>
 
-          {/* Options */}
           <div className="space-y-2.5">
             {currentQuiz.options.map((opt, idx) => {
               const isSelected = selectedOption === idx
@@ -155,11 +172,10 @@ export function QuizFlashcards({ selectedTopic = 'Python Backend' }) {
                   {isAnswered && isCorrect && <CheckCircle2 className="w-4 h-4 text-success shrink-0" />}
                   {isAnswered && isSelected && !isCorrect && <XCircle className="w-4 h-4 text-error shrink-0" />}
                 </button>
-              );
+              )
             })}
           </div>
 
-          {/* Explanation reveal */}
           <AnimatePresence>
             {selectedOption !== null && (
               <motion.div
@@ -175,7 +191,6 @@ export function QuizFlashcards({ selectedTopic = 'Python Backend' }) {
             )}
           </AnimatePresence>
 
-          {/* Action Footer */}
           <div className="flex items-center justify-between pt-4 border-t border-border-default">
             <Button variant="ghost" size="sm" onClick={handleRestart} className="text-xs">
               <RotateCcw className="w-3.5 h-3.5 mr-1" /> Reset Cards

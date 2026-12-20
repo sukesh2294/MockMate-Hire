@@ -12,9 +12,9 @@ export function useInterviewTimer(initialSeconds = 1800, onComplete) {
 
   const start = useCallback(() => setIsRunning(true), [])
   const pause = useCallback(() => setIsRunning(false), [])
-  const reset = useCallback(() => {
+  const reset = useCallback((nextSeconds) => {
     setIsRunning(false)
-    setSeconds(initialSeconds)
+    setSeconds(typeof nextSeconds === 'number' && nextSeconds > 0 ? nextSeconds : initialSeconds)
   }, [initialSeconds])
 
   useEffect(() => {

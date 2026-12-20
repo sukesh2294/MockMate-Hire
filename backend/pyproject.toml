@@ -1,0 +1,20 @@
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+markers = [
+    "live: marks tests that call real external APIs (skipped by default)",
+]
+addopts = "-m 'not live' --tb=short"
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+exclude = [".venv", "livekit-agent", "scratch", "storage", "alembic/versions"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]
+ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+"app/agents/graph.py" = ["I001", "F401"]
+"app/agents/agent.py" = ["E402"]

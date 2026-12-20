@@ -1,72 +1,126 @@
-from datetime import datetime, timedelta, timezone
+import logging
+import time
 from typing import Any, Dict, Optional
 
 import httpx
+from fastapi import HTTPException, status
 from jose import JWTError, jwt
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from fastapi import HTTPException, status
 
 from app.core.config import settings
 from app.models.user import User
 from app.schemas.user import UserRead
 
+logger = logging.getLogger(__name__)
+
+ALLOWED_ROLES = {"candidate", "recruiter"}
+
 _jwks_cache: Optional[Dict[str, Any]] = None
+_jwks_fetched_at: float = 0.0
 
 
-async def fetch_clerk_jwk_set() -> Dict[str, Any]:
-    global _jwks_cache
-    if _jwks_cache is not None:
+def clear_jwks_cache() -> None:
+    """Clear in-memory JWKS cache (used by tests and forced key rotation)."""
+    global _jwks_cache, _jwks_fetched_at
+    _jwks_cache = None
+    _jwks_fetched_at = 0.0
+
+
+async def fetch_clerk_jwk_set(force_refresh: bool = False) -> Dict[str, Any]:
+    global _jwks_cache, _jwks_fetched_at
+    now = time.monotonic()
+    cache_expired = (now - _jwks_fetched_at) >= settings.CLERK_JWKS_TTL_SECONDS
+    if not force_refresh and _jwks_cache is not None and not cache_expired:
         return _jwks_cache
 
-    async with httpx.AsyncClient(timeout=10) as client:
-        response = await client.get(settings.CLERK_JWK_URL)
-        response.raise_for_status()
-        jwks = response.json()
-        _jwks_cache = jwks
-        return jwks
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            response = await client.get(settings.CLERK_JWK_URL)
+            response.raise_for_status()
+            jwks = response.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        logger.error("Failed to fetch Clerk JWKS: %s", type(exc).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authentication provider temporarily unavailable",
+        ) from exc
+
+    _jwks_cache = jwks
+    _jwks_fetched_at = now
+    return jwks
 
 
 async def verify_clerk_token(token: str) -> Dict[str, Any]:
     try:
         header = jwt.get_unverified_header(token)
     except JWTError as exc:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid authentication header") from exc
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid authentication header",
+        ) from exc
 
-    jwks = await fetch_clerk_jwk_set()
     key_id = header.get("kid")
-    if not key_id or "keys" not in jwks:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token key information")
+    if not key_id:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid token key information",
+        )
+
+    jwks = await fetch_clerk_jwk_set(force_refresh=False)
+    if "keys" not in jwks:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid token key information",
+        )
 
     signing_key = next((key for key in jwks["keys"] if key.get("kid") == key_id), None)
     if signing_key is None:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unable to find matching JWK")
+        # Handle Clerk key rotation with a single forced refresh
+        jwks = await fetch_clerk_jwk_set(force_refresh=True)
+        signing_key = next((key for key in jwks.get("keys", []) if key.get("kid") == key_id), None)
+
+    if signing_key is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Unable to find matching JWK",
+        )
 
     try:
-        expected_issuer = settings.CLERK_ISSUER.rstrip('/')
-        payload = jwt.decode(
-            token,
-            signing_key,
-            algorithms=["RS256"],
-            issuer=expected_issuer,
-            options={"verify_aud": False},
-        )
-        return payload
+        expected_issuer = settings.CLERK_ISSUER.rstrip("/")
+        decode_kwargs: Dict[str, Any] = {
+            "algorithms": ["RS256"],
+            "issuer": expected_issuer,
+        }
+        if settings.CLERK_AUDIENCE:
+            decode_kwargs["audience"] = settings.CLERK_AUDIENCE
+            decode_kwargs["options"] = {"verify_aud": True}
+        else:
+            decode_kwargs["options"] = {"verify_aud": False}
+
+        return jwt.decode(token, signing_key, **decode_kwargs)
     except JWTError as exc:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired token") from exc
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired token",
+        ) from exc
 
 
-async def get_or_create_user(db: AsyncSession, payload: Dict[str, Any]) -> User:
-    clerk_id = payload.get("sub") or payload.get("user_id") or payload.get("uid")
-    if not clerk_id:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid Clerk token payload: missing sub")
+def extract_trusted_role(payload: Dict[str, Any]) -> str:
+    """Resolve role strictly from server-controlled Clerk public_metadata.
 
-    # Check if user already exists in DB
-    statement = select(User).where(User.clerk_id == clerk_id)
-    result = await db.execute(statement)
-    user = result.scalars().first()
+    Client-writable `unsafe_metadata`, generic `metadata`, and arbitrary top-level
+    `role` claims are intentionally ignored to prevent privilege escalation.
+    """
+    public_meta = payload.get("public_metadata")
+    if isinstance(public_meta, dict):
+        candidate_role = public_meta.get("role")
+        if isinstance(candidate_role, str) and candidate_role in ALLOWED_ROLES:
+            return candidate_role
+    return "candidate"
 
-    # Resolve email from various possible payload properties
+
+def _extract_email(payload: Dict[str, Any]) -> Optional[str]:
     email = payload.get("email") or payload.get("email_address")
     if not email:
         email_addresses = payload.get("email_addresses") or []
@@ -77,44 +131,45 @@ async def get_or_create_user(db: AsyncSession, payload: Dict[str, Any]) -> User:
                 primary = next((item for item in email_addresses if item.get("id") == primary_id), None)
             if primary is None:
                 primary = email_addresses[0]
-            if primary:
+            if isinstance(primary, dict):
                 email = primary.get("email_address") or primary.get("email")
+    return email
 
-    # Resolve role from payload metadata or default to candidate
-    role = "candidate"
-    meta = payload.get("public_metadata") or payload.get("unsafe_metadata") or payload.get("metadata") or {}
-    if isinstance(meta, dict) and meta.get("role"):
-        role = meta.get("role")
-    elif payload.get("role"):
-        role = payload.get("role")
+
+async def get_or_create_user(db: AsyncSession, payload: Dict[str, Any]) -> User:
+    clerk_id = payload.get("sub") or payload.get("user_id") or payload.get("uid")
+    if not clerk_id:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid Clerk token payload: missing sub",
+        )
+
+    statement = select(User).where(User.clerk_id == clerk_id)
+    result = await db.execute(statement)
+    user = result.scalars().first()
+
+    email = _extract_email(payload)
 
     if user is None:
-        # Fallback email for Clerk tokens that don't include email claim by default
         if not email:
             email = f"{clerk_id}@user.clerk"
 
+        trusted_role = extract_trusted_role(payload)
         user = User(
             clerk_id=clerk_id,
             email=email,
             first_name=payload.get("first_name") or payload.get("name") or payload.get("given_name"),
             last_name=payload.get("last_name") or payload.get("family_name"),
-            role=role,
+            role=trusted_role,
         )
         db.add(user)
         await db.commit()
         await db.refresh(user)
         return user
 
-    # User already exists in DB: update role/email if explicitly provided
-    updated = False
+    # Never self-promote existing users from JWT claims. Only sync verified email.
     if email and user.email != email and "@user.clerk" not in email:
         user.email = email
-        updated = True
-    if role != "candidate" and user.role != role:
-        user.role = role
-        updated = True
-
-    if updated:
         await db.commit()
         await db.refresh(user)
 
@@ -124,4 +179,4 @@ async def get_or_create_user(db: AsyncSession, payload: Dict[str, Any]) -> User:
 async def authenticate_user(db: AsyncSession, token: str) -> UserRead:
     payload = await verify_clerk_token(token)
     user = await get_or_create_user(db, payload)
-    return UserRead.from_orm(user)
+    return UserRead.model_validate(user)

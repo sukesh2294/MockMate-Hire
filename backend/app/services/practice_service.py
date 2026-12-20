@@ -1,24 +1,21 @@
 import json
-import os
-import re
 import uuid
-from datetime import datetime
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional
 
-from sqlalchemy import select, func
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.practice import PracticeSession, PracticeLog
-from app.models.resume import ResumeData
+from app.core.config import settings
+from app.models.practice import PracticeLog, PracticeSession
 from app.schemas.practice import (
-    PracticeQuestionItem,
-    PracticeEvaluationResponse,
     PracticeAnalyticsResponse,
+    PracticeEvaluationResponse,
     PracticeHistoryItem,
+    PracticeQuestionItem,
     QuizQuestion,
     QuizResponse,
 )
-
+from app.services.resume_service import get_active_resume_skills_and_text
 
 DOMAIN_QUESTIONS_FALLBACK = {
     "Python Backend": [
@@ -158,22 +155,19 @@ QUIZ_BANK = {
 
 
 async def in_call_llm_json(prompt: str) -> Optional[dict]:
-    """Tries calling OpenAI / Google Gemini API if key is available in environment."""
-    openai_key = os.environ.get("OPENAI_API_KEY")
-    google_key = os.environ.get("GOOGLE_API_KEY") or os.environ.get("GEMINI_API_KEY")
-
-    if openai_key:
+    """Tries calling configured LLM provider using centralized Settings."""
+    if settings.LLM_PROVIDER == "openai" and settings.OPENAI_API_KEY:
         try:
             import httpx
             async with httpx.AsyncClient(timeout=15.0) as client:
                 res = await client.post(
                     "https://api.openai.com/v1/chat/completions",
                     headers={
-                        "Authorization": f"Bearer {openai_key}",
+                        "Authorization": f"Bearer {settings.OPENAI_API_KEY}",
                         "Content-Type": "application/json",
                     },
                     json={
-                        "model": "gpt-4o-mini",
+                        "model": settings.OPENAI_MODEL,
                         "messages": [
                             {"role": "system", "content": "You are a professional AI Technical Interviewer & Evaluator. Always respond with valid JSON strictly conforming to the requested schema."},
                             {"role": "user", "content": prompt}
@@ -187,7 +181,7 @@ async def in_call_llm_json(prompt: str) -> Optional[dict]:
                     content = data["choices"][0]["message"]["content"]
                     return json.loads(content)
         except Exception as exc:
-            print(f"OpenAI call failed: {exc}")
+            print(f"OpenAI call failed: {type(exc).__name__}")
 
     return None
 
@@ -206,12 +200,8 @@ async def generate_practice_questions(
 
     if use_resume_context:
         try:
-            stmt = select(ResumeData).where(ResumeData.candidate_id == candidate_id)
-            res = await db.execute(stmt)
-            resume_obj = res.scalars().first()
-            if resume_obj:
-                resume_skills = resume_obj.skills or []
-                resume_text = (resume_obj.text or "")[:1500]
+            resume_skills, raw_text = await get_active_resume_skills_and_text(db, candidate_id)
+            resume_text = raw_text[:1500]
         except Exception as e:
             print(f"Error fetching candidate resume for practice: {e}")
 
@@ -295,7 +285,7 @@ async def evaluate_practice_answer(
         missing = list(llm_res.get("missing_keywords", []))
         pos_fb = str(llm_res.get("positive_feedback", "Demonstrated solid technical understanding."))
         imp_fb = str(llm_res.get("areas_of_improvement", "Could include more specific metrics or performance considerations."))
-        suggested = str(llm_res.get("suggested_answer", f"A strong answer would follow STAR: State the context, explain technical steps taken, and detail outcome metrics."))
+        suggested = str(llm_res.get("suggested_answer", "A strong answer would follow STAR: State the context, explain technical steps taken, and detail outcome metrics."))
     else:
         # Fallback Heuristic Evaluator
         words = candidate_answer.split()

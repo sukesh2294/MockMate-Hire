@@ -1,41 +1,44 @@
 @theme {
   /* Brand */
-  --color-brand-dark: #4038c8;
-  --color-brand-primary: #5b52e8;
-  --color-brand-tint: #8b80ff;
-  --color-brand-secondary: #7b2fff;
+  --color-brand-primary: #635BFF;
+  --color-brand-dark: #4B43D6;
+  --color-brand-deep: #17172B;
+  --color-brand-tint: #8B7CFF;
+  --color-brand-secondary: #8B7CFF;
 
   /* Accent & Semantic */
-  --color-accent-sky: #0099cc;
-  --color-warning: #d4930b;
-  --color-info: #e8651a;
-  --color-success: #00a67e;
-  --color-error: #e53e3e;
-  --color-premium: #c026d3;
+  --color-accent-sky: #0284C7;
+  --color-success: #16A36A;
+  --color-warning: #E5A12B;
+  --color-info: #0284C7;
+  --color-error: #DC5555;
+  --color-danger: #DC5555;
+  --color-premium: #635BFF;
 
-  /* Backgrounds */
-  --color-bg-base: #f7f8fc;
-  --color-bg-card: #ffffff;
-  --color-bg-subtle: #eef0f8;
-  --color-bg-elevated: #e8eafb;
-  --color-bg-brand: #eae9ff;
-  --color-bg-border: #dde1f0;
+  /* Neutral Surfaces */
+  --color-bg-base: #F8F9FC;
+  --color-bg-card: #FFFFFF;
+  --color-bg-surface: #FFFFFF;
+  --color-bg-subtle: #F1F3F8;
+  --color-bg-elevated: #ECEFFA;
+  --color-bg-brand: #F0EFFF;
+  --color-bg-border: #E8EAF0;
 
-  /* Text */
-  --color-text-primary: #0f1117;
-  --color-text-secondary: #2d3148;
-  --color-text-tertiary: #4a5173;
-  --color-text-muted: #8892a4;
-  --color-text-subtle: #b8bedd;
+  /* Typography Colors */
+  --color-text-primary: #171923;
+  --color-text-secondary: #374151;
+  --color-text-tertiary: #687083;
+  --color-text-muted: #687083;
+  --color-text-subtle: #9AA2B4;
 
   /* Borders */
-  --color-border-default: #dde1f0;
-  --color-border-strong: #b8bedd;
-  --color-border-accent: #5b52e8;
+  --color-border-default: #E8EAF0;
+  --color-border-strong: #D0D5E2;
+  --color-border-accent: #635BFF;
 
   /* Typography */
-  --font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-  --font-mono: ui-monospace, 'SF Mono', Consolas, monospace;
+  --font-sans: 'Inter', 'Geist', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', 'Cascadia Code', Consolas, monospace;
 
   /* Spacing scale */
   --spacing-0: 0;
@@ -55,20 +58,62 @@
   /* Border radius */
   --radius-sm: 0.375rem;
   --radius-md: 0.5rem;
-  --radius-lg: 0.75rem;
-  --radius-xl: 1rem;
-  --radius-2xl: 1.25rem;
+  --radius-lg: 0.625rem;
+  --radius-xl: 0.875rem;
+  --radius-2xl: 1.125rem;
   --radius-full: 9999px;
 
   /* Shadows */
-  --shadow-xs: 0 1px 2px rgba(15, 17, 23, 0.04);
-  --shadow-sm: 0 1px 3px rgba(15, 17, 23, 0.06), 0 1px 2px rgba(15, 17, 23, 0.04);
-  --shadow-md: 0 4px 6px -1px rgba(15, 17, 23, 0.06), 0 2px 4px -2px rgba(15, 17, 23, 0.04);
-  --shadow-lg: 0 10px 15px -3px rgba(15, 17, 23, 0.08), 0 4px 6px -4px rgba(15, 17, 23, 0.04);
-  --shadow-xl: 0 20px 25px -5px rgba(15, 17, 23, 0.08), 0 8px 10px -6px rgba(15, 17, 23, 0.04);
+  --shadow-xs: 0 1px 2px rgba(23, 25, 35, 0.04);
+  --shadow-sm: 0 1px 3px rgba(23, 25, 35, 0.05), 0 1px 2px rgba(23, 25, 35, 0.03);
+  --shadow-md: 0 4px 12px rgba(23, 25, 35, 0.06), 0 1px 3px rgba(23, 25, 35, 0.04);
+  --shadow-lg: 0 12px 28px rgba(23, 25, 35, 0.08), 0 4px 8px rgba(23, 25, 35, 0.04);
+  --shadow-xl: 0 24px 48px rgba(23, 25, 35, 0.12);
+
+  /* Z-index layers */
+  --z-base: 0;
+  --z-sticky: 20;
+  --z-sidebar: 30;
+  --z-overlay: 40;
+  --z-modal: 50;
+  --z-palette: 60;
+  --z-toast: 70;
 }
 
 :root {
-  --gradient-brand: linear-gradient(135deg, #5b52e8 0%, #7b2fff 50%, #0099cc 100%);
-  --gradient-brand-subtle: linear-gradient(135deg, rgba(91, 82, 232, 0.08) 0%, rgba(123, 47, 255, 0.06) 50%, rgba(0, 153, 204, 0.04) 100%);
+  --gradient-brand: linear-gradient(135deg, #635BFF 0%, #8B7CFF 100%);
+  --gradient-brand-subtle: linear-gradient(135deg, rgba(99, 91, 255, 0.07) 0%, rgba(139, 124, 255, 0.04) 100%);
+  --sidebar-width: 16rem;
+  --sidebar-collapsed-width: 4.25rem;
+  --topbar-height: 4rem;
+  --transition-fast: 150ms cubic-bezier(0.2, 0, 0, 1);
+  --transition-base: 220ms cubic-bezier(0.2, 0, 0, 1);
+  color-scheme: light;
+}
+
+/* Accessible dark theme tokens */
+:root[data-theme="dark"] {
+  --color-bg-base: #0F101A;
+  --color-bg-card: #171826;
+  --color-bg-surface: #171826;
+  --color-bg-subtle: #1F2133;
+  --color-bg-elevated: #25273D;
+  --color-bg-brand: rgba(99, 91, 255, 0.18);
+  --color-bg-border: #2B2E45;
+
+  --color-text-primary: #F4F5F8;
+  --color-text-secondary: #D4D8E3;
+  --color-text-tertiary: #9AA2B8;
+  --color-text-muted: #9AA2B8;
+  --color-text-subtle: #6E7690;
+
+  --color-border-default: #2B2E45;
+  --color-border-strong: #3D4160;
+  --color-border-accent: #8B7CFF;
+
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 6px 16px rgba(0, 0, 0, 0.4);
+  --shadow-lg: 0 14px 32px rgba(0, 0, 0, 0.45);
+  color-scheme: dark;
 }

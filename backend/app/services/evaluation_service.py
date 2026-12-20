@@ -1,7 +1,5 @@
 from typing import Dict, List
 
-from app.models.report import Report
-
 
 def compute_overall_score(skills: List[str], answer_quality: int = 80) -> int:
     skill_boost = min(len(skills) * 4, 12)

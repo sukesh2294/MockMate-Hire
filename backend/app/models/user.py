@@ -1,6 +1,8 @@
 import uuid
-from sqlalchemy import Column, String, DateTime, func
+
+from sqlalchemy import Column, DateTime, String, func
 from sqlalchemy.orm import relationship
+
 from app.db.base import Base
 
 
@@ -18,3 +20,9 @@ class User(Base):
     interviews = relationship("Interview", back_populates="recruiter", cascade="all, delete-orphan")
     sessions = relationship("InterviewSession", back_populates="candidate", cascade="all, delete-orphan")
     resume = relationship("ResumeData", back_populates="candidate", uselist=False, cascade="all, delete-orphan")
+    resume_versions = relationship(
+        "ResumeVersion",
+        back_populates="candidate",
+        order_by="ResumeVersion.version_number.desc()",
+        cascade="all, delete-orphan",
+    )

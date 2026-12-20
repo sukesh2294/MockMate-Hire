@@ -1,5 +1,11 @@
+from typing import Dict, List
+
 from pydantic import BaseModel, ConfigDict
-from typing import List, Dict
+
+
+class ScoreHistoryItem(BaseModel):
+    question: str
+    score: int
 
 
 class ReportRead(BaseModel):
@@ -13,6 +19,6 @@ class ReportRead(BaseModel):
     weaknesses: List[str]
     suggestions: List[str]
     scores: Dict[str, int]
-    score_history: List[Dict[str, int]]
+    score_history: List[ScoreHistoryItem]
 
     model_config = ConfigDict(from_attributes=True)

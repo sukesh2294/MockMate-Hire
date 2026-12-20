@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { useAvatar } from './AvatarProvider'
+import { useAvatar } from './useAvatar'
 
 export function AvatarStateManager({ voiceStatus, analysisLoading }) {
   const { setSpeaking, setListening, setThinking, setIdle } = useAvatar()

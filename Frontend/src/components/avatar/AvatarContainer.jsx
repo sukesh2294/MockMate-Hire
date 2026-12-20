@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { motion } from 'framer-motion'
 import { useRoomContext, VideoTrack } from '@livekit/components-react'
-import { useAvatar } from './AvatarProvider'
+import { useAvatar } from './useAvatar'
 
 const stateStyles = {
   idle: 'border-border-default bg-bg-card',

@@ -1,18 +1,19 @@
 import uuid
-from typing import List, Optional
+from typing import List
+
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_db_session, get_current_user, require_candidate
-from app.models.practice import PracticeSession, PracticeLog
+from app.api.deps import get_current_user, get_db_session
+from app.models.practice import PracticeSession
 from app.schemas.practice import (
-    PracticeStartRequest,
-    PracticeStartResponse,
+    PracticeAnalyticsResponse,
     PracticeAnswerSubmit,
     PracticeEvaluationResponse,
     PracticeHistoryItem,
-    PracticeAnalyticsResponse,
+    PracticeStartRequest,
+    PracticeStartResponse,
     QuizResponse,
 )
 from app.schemas.user import UserRead

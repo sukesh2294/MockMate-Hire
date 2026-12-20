@@ -1,6 +1,6 @@
 import { Mic, MicOff, RefreshCcw, Sparkles, Zap } from 'lucide-react'
 import { Button } from '../ui/Button'
-import { useAvatar } from './AvatarProvider'
+import { useAvatar } from './useAvatar'
 
 export function AvatarControls() {
   const { status, muted, toggleMute, setListening, setSpeaking, setThinking, setIdle } = useAvatar()

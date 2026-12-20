@@ -7,14 +7,17 @@ import { setAuthTokenProvider } from '../api/axios'
 function ClerkTokenProvider() {
   const { getToken } = useAuth()
 
-  setAuthTokenProvider(async () => {
-    try {
-      return await getToken()
-    } catch (error) {
-      console.debug('Clerk token provider failed to get token', error)
-      return null
-    }
-  })
+  useEffect(() => {
+    setAuthTokenProvider(async () => {
+      try {
+        return await getToken()
+      } catch (error) {
+        console.debug('Clerk token provider failed to get token', error)
+        return null
+      }
+    })
+    return () => setAuthTokenProvider(null)
+  }, [getToken])
 
   return <Outlet />
 }

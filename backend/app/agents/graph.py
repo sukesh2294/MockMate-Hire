@@ -1,6 +1,7 @@
 # graph.py
 from dotenv import load_dotenv
 import os
+import asyncio
 from typing import TypedDict, Annotated, Sequence
 from operator import add as add_messages
 
@@ -17,7 +18,7 @@ load_dotenv()
 load_dotenv(".env")
 load_dotenv(".env.local")
 
-# Cached global vectorstore to prevent reloading and re-indexing on every session
+# Cached global vectorstore
 _vectorstore = None
 
 
@@ -26,9 +27,8 @@ def get_vectorstore() -> Chroma:
     if _vectorstore is not None:
         return _vectorstore
 
-    embeddings = GoogleGenerativeAIEmbeddings(model="gemini-embedding-001")
+    embeddings = GoogleGenerativeAIEmbeddings(model="models/embedding-001")
     
-    # Paths resolved relative to this module directory (backend/app/agents/)
     base_dir = os.path.dirname(os.path.dirname(__file__))
     pdf_path = os.getenv("COMPANY_PDF_PATH", os.path.join(base_dir, "rag", "TechCompanyInfo.pdf"))
     persist_directory = os.getenv("CHROMA_DIR", os.path.join(base_dir, "rag", "chroma_store"))
@@ -59,20 +59,21 @@ def get_vectorstore() -> Chroma:
     return _vectorstore
 
 
-# -------------------- Build your Interview RAG pipeline --------------------
 def create_workflow(session_id: str, candidate_id: str, questions_list: list[str]):
-    model_name = os.getenv("GEMINI_MODEL", "gemini-1.5-flash")
+    # 1. Model set to active Gemini model
+    model_name = os.getenv("GEMINI_MODEL", "gemini-3.6-flash")
     llm = ChatGoogleGenerativeAI(
-        model=model_name
+        model=model_name,
+        temperature=0.7,
     )
 
     vectorstore = get_vectorstore()
     retriever = vectorstore.as_retriever(search_type="similarity", search_kwargs={"k": 2})
 
     @tool
-    def company_info_tool(query: str) -> str:
+    async def company_info_tool(query: str) -> str:
         """Searches the company information document and returns relevant chunks about the company."""
-        docs = retriever.invoke(query)
+        docs = await asyncio.to_thread(retriever.invoke, query)
         if not docs:
             return "No relevant information found in the company documents."
         result_parts = []
@@ -94,7 +95,6 @@ def create_workflow(session_id: str, candidate_id: str, questions_list: list[str
 
         try:
             async with async_session() as session:
-                # Find the session details
                 res = await session.execute(
                     select(InterviewSession).where(InterviewSession.id == session_id)
                 )
@@ -102,7 +102,6 @@ def create_workflow(session_id: str, candidate_id: str, questions_list: list[str
                 if not interview_session:
                     return "Session not found in DB."
 
-                # Get all questions sorted by position
                 q_res = await session.execute(
                     select(Question)
                     .where(Question.interview_id == interview_session.interview_id)
@@ -110,13 +109,11 @@ def create_workflow(session_id: str, candidate_id: str, questions_list: list[str
                 )
                 questions = q_res.scalars().all()
 
-                # Count how many answers have already been recorded for this session
                 ans_res = await session.execute(
                     select(Answer).where(Answer.session_id == session_id)
                 )
                 answers_count = len(ans_res.scalars().all())
 
-                # Associate the answer with the correct question_id
                 if answers_count < len(questions):
                     question_id = questions[answers_count].id
                 else:
@@ -140,21 +137,18 @@ def create_workflow(session_id: str, candidate_id: str, questions_list: list[str
             return f"Error recording answer to database: {exc}"
 
     tools = [company_info_tool, record_answer_tool]
-    llm = llm.bind_tools(tools)
+    llm_with_tools = llm.bind_tools(tools)
 
     class InterviewState(TypedDict):
         messages: Annotated[Sequence[BaseMessage], add_messages]
 
     def decide_next_action(state: InterviewState) -> str:
-        """Decide what to do next: tool_executor or end"""
         last = state["messages"][-1]
         if hasattr(last, "tool_calls") and last.tool_calls and len(last.tool_calls) > 0:
             return "tool_executor"
         return "end"
 
     async def call_llm(state: InterviewState) -> InterviewState:
-        """Main LLM call that handles the interview conversation."""
-        # Dynamically build structured questions from the interview list
         questions_str = ""
         for i, q in enumerate(questions_list, start=1):
             questions_str += f"{i}. Question {i}: '{q}'\n"
@@ -167,14 +161,14 @@ def create_workflow(session_id: str, candidate_id: str, questions_list: list[str
             )
 
         system_prompt = (
-            "You are a professional interviewer conducting a job interview. "
-            "You will ask structured questions in this order:\n"
+            "You are a professional AI interviewer conducting a voice interview.\n"
+            "Keep your responses concise, natural, and directly suitable for text-to-speech audio.\n"
+            "Ask structured questions in this order:\n"
             f"{questions_str}\n"
-            "IMPORTANT ROUTING RULES:\n"
-            "- When the candidate asks questions about the company (mission, culture, revenue, etc.), use the company_info_tool to find relevant information\n"
-            "- When the candidate gives answers to your interview questions, use the record_answer_tool to record their response, then acknowledge it and ask the next question\n"
-            "- Be conversational, professional, and helpful\n"
-            "- If you don't have specific company information, say so honestly and offer to connect them with someone who might know more"
+            "ROUTING RULES:\n"
+            "- When candidate answers an interview question, call record_answer_tool ONCE to save it, then immediately reply with conversational feedback and the next question.\n"
+            "- When candidate asks about the company, call company_info_tool.\n"
+            "- Never stay silent. Always speak a clear response back to the candidate."
         )
         
         raw_msgs = [SystemMessage(content=system_prompt)] + list(state["messages"])
@@ -185,22 +179,22 @@ def create_workflow(session_id: str, candidate_id: str, questions_list: list[str
             elif isinstance(m, ToolMessage):
                 valid_msgs.append(m)
 
-        # Gemini API requires at least one non-System message in contents
-        has_content_msg = any(not isinstance(m, SystemMessage) for m in valid_msgs)
-        if not has_content_msg:
+        if not any(not isinstance(m, SystemMessage) for m in valid_msgs):
             valid_msgs.append(HumanMessage(content="Hello! Please begin the interview and ask the first question."))
 
-        message = await llm.ainvoke(valid_msgs)
+        # ASYNC invocation to prevent event loop blocking
+        message = await llm_with_tools.ainvoke(valid_msgs)
+
+        # Force string content
         if hasattr(message, "content"):
             if callable(message.content):
                 message.content = str(message.content())
             elif not isinstance(message.content, str):
-                message.content = str(message.content)
+                message.content = str(message.content or "")
+
         return {"messages": [message]}
 
     async def tool_executor(state: InterviewState) -> InterviewState:
-        """Execute tool calls from the LLM's response."""
-        import asyncio
         tool_calls = state["messages"][-1].tool_calls
         results = []
 
@@ -211,7 +205,7 @@ def create_workflow(session_id: str, candidate_id: str, questions_list: list[str
             print(f"Running tool: {tool_name}")
 
             if tool_name == "company_info_tool":
-                result = await asyncio.to_thread(company_info_tool.invoke, tool_args)
+                result = await company_info_tool.ainvoke(tool_args)
             elif tool_name == "record_answer_tool":
                 result = await record_answer_tool.ainvoke(tool_args)
             else:
@@ -227,17 +221,12 @@ def create_workflow(session_id: str, candidate_id: str, questions_list: list[str
         print("All tools finished running.")
         return {"messages": results}
 
-    # Build the interview graph
+    # Graph Definition
     graph = StateGraph(InterviewState)
-    
-    # Add nodes
     graph.add_node("llm", call_llm)
     graph.add_node("tool_executor", tool_executor)
     
-    # Set up the flow
     graph.set_entry_point("llm")
-    
-    # Conditional edges from LLM
     graph.add_conditional_edges(
         "llm", 
         decide_next_action, 
@@ -246,8 +235,6 @@ def create_workflow(session_id: str, candidate_id: str, questions_list: list[str
             "end": END
         }
     )
-    
-    # From tool_executor back to LLM
     graph.add_edge("tool_executor", "llm")
 
     return graph.compile()

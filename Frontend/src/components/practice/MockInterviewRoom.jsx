@@ -1,5 +1,5 @@
-import { useState, useEffect } from 'react'
-import { motion, AnimatePresence } from 'framer-motion'
+import { useState, useEffect, useRef } from 'react'
+import { motion } from 'framer-motion'
 import { Mic, MicOff, Send, Sparkles, ArrowRight, RefreshCw, CheckCircle, Volume2 } from 'lucide-react'
 import { Card } from '../ui/Card'
 import { Button } from '../ui/Button'
@@ -19,16 +19,31 @@ function PracticeRoomContent({ sessionData, onSessionCompleted }) {
 
   const [currentIndex, setCurrentIndex] = useState(0)
   const [answerText, setAnswerText] = useState('')
+  const [interimTranscript, setInterimTranscript] = useState('')
   const [isVoiceActive, setIsVoiceActive] = useState(false)
   const [isRecording, setIsRecording] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
-  const [evaluations, setEvaluations] = useState({}) // map question index -> evaluation response
+  const [evaluations, setEvaluations] = useState({})
   const [speechSynthesisActive, setSpeechSynthesisActive] = useState(false)
   const [voiceStatus, setVoiceStatus] = useState('idle')
+  const [voiceError, setVoiceError] = useState(null)
+  const recognitionRef = useRef(null)
   const room = useRoomContext()
 
   const currentQuestion = questions[currentIndex] || { question_text: 'Loading question...' }
   const currentEvaluation = evaluations[currentIndex]
+
+  useEffect(() => {
+    return () => {
+      if (recognitionRef.current) {
+        recognitionRef.current.stop()
+        recognitionRef.current = null
+      }
+      if ('speechSynthesis' in window) {
+        window.speechSynthesis.cancel()
+      }
+    }
+  }, [])
 
   useEffect(() => {
     if (!room) return
@@ -45,7 +60,6 @@ function PracticeRoomContent({ sessionData, onSessionCompleted }) {
     return () => room.off('activeSpeakersChanged', handleActiveSpeakers)
   }, [room])
 
-  // Speak current question text aloud using browser SpeechSynthesis if supported
   const speakQuestion = () => {
     if ('speechSynthesis' in window) {
       window.speechSynthesis.cancel()
@@ -59,16 +73,25 @@ function PracticeRoomContent({ sessionData, onSessionCompleted }) {
     }
   }
 
-  // Handle Speech Recognition for voice mode if supported by browser
+  const stopRecognition = () => {
+    if (recognitionRef.current) {
+      recognitionRef.current.stop()
+      recognitionRef.current = null
+    }
+    setInterimTranscript('')
+    setIsRecording(false)
+  }
+
   const toggleRecording = () => {
     if (isRecording) {
-      setIsRecording(false)
+      stopRecognition()
       return
     }
 
+    setVoiceError(null)
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition
     if (!SpeechRecognition) {
-      alert('Speech recognition is not supported in this browser version. You can type your answer in text mode!')
+      setVoiceError('Speech recognition is not supported in this browser. You can type your answer instead.')
       return
     }
 
@@ -79,24 +102,42 @@ function PracticeRoomContent({ sessionData, onSessionCompleted }) {
 
       recognition.onstart = () => setIsRecording(true)
       recognition.onresult = (event) => {
-        let transcript = ''
+        let finalChunk = ''
+        let interimChunk = ''
         for (let i = event.resultIndex; i < event.results.length; i++) {
-          transcript += event.results[i][0].transcript
+          const piece = event.results[i][0]?.transcript || ''
+          if (event.results[i].isFinal) {
+            finalChunk += piece
+          } else {
+            interimChunk += piece
+          }
         }
-        setAnswerText((prev) => (prev ? prev + ' ' + transcript : transcript))
+        if (finalChunk.trim()) {
+          setAnswerText((prev) => (prev ? `${prev.trim()} ${finalChunk.trim()}` : finalChunk.trim()))
+        }
+        setInterimTranscript(interimChunk)
       }
-      recognition.onerror = () => setIsRecording(false)
-      recognition.onend = () => setIsRecording(false)
+      recognition.onerror = () => {
+        setVoiceError('Microphone transcription encountered an error. You can continue typing.')
+        stopRecognition()
+      }
+      recognition.onend = () => {
+        setInterimTranscript('')
+        setIsRecording(false)
+        recognitionRef.current = null
+      }
 
+      recognitionRef.current = recognition
       recognition.start()
-    } catch (e) {
-      console.warn('Speech recognition error:', e)
-      setIsRecording(false)
+    } catch {
+      setVoiceError('Unable to start speech recognition.')
+      stopRecognition()
     }
   }
 
   const handleSubmitAnswer = async () => {
     if (!answerText.trim() || isSubmitting) return
+    if (isRecording) stopRecognition()
 
     setIsSubmitting(true)
     try {
@@ -111,25 +152,25 @@ function PracticeRoomContent({ sessionData, onSessionCompleted }) {
         [currentIndex]: res,
       }))
     } catch (err) {
-      console.error('Failed to submit answer:', err)
-      alert(err.message || 'Failed to submit answer for evaluation.')
+      setVoiceError(err?.message || 'Failed to submit answer for evaluation.')
     } finally {
       setIsSubmitting(false)
     }
   }
 
   const handleNextQuestion = () => {
+    if (isRecording) stopRecognition()
     if (currentIndex < questions.length - 1) {
       setCurrentIndex((prev) => prev + 1)
       setAnswerText('')
-    } else {
-      if (onSessionCompleted) onSessionCompleted()
+      setVoiceError(null)
+    } else if (onSessionCompleted) {
+      onSessionCompleted()
     }
   }
 
   return (
     <div className="space-y-6">
-      {/* Session Progress Header */}
       <Card className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-brand-primary/20 bg-bg-card">
         <div className="flex items-center gap-3">
           <Badge variant="primary" className="text-xs px-3 py-1">
@@ -147,13 +188,12 @@ function PracticeRoomContent({ sessionData, onSessionCompleted }) {
           <div className="w-36 h-2 bg-bg-subtle rounded-full overflow-hidden">
             <div
               className="h-full bg-brand-primary rounded-full transition-all duration-300"
-              style={{ width: `${((currentIndex + 1) / questions.length) * 100}%` }}
+              style={{ width: `${((currentIndex + 1) / Math.max(questions.length, 1)) * 100}%` }}
             />
           </div>
         </div>
       </Card>
 
-      {/* Main Question Card */}
       <Card className="space-y-6 bg-gradient-to-br from-bg-card via-bg-surface to-bg-subtle/30 border-border-default shadow-md">
         <div className="space-y-3">
           <div className="flex items-center justify-between">
@@ -176,26 +216,30 @@ function PracticeRoomContent({ sessionData, onSessionCompleted }) {
           </h2>
         </div>
 
-        {/* Answer Input Area */}
         {!currentEvaluation ? (
           <div className="space-y-4 pt-4 border-t border-border-default">
-            {/* Input Mode Toggle */}
             <div className="flex items-center justify-between text-xs">
               <span className="text-text-tertiary">Provide your response below via Text or Voice:</span>
-              <div className="flex items-center gap-2">
-                <Button
-                  variant={isVoiceActive ? 'primary' : 'outline'}
-                  size="sm"
-                  className="text-xs"
-                  onClick={() => setIsVoiceActive(!isVoiceActive)}
-                >
-                  <Mic className="w-3.5 h-3.5 mr-1" />
-                  {isVoiceActive ? 'Voice Mode Active' : 'Enable Voice Mode'}
-                </Button>
-              </div>
+              <Button
+                variant={isVoiceActive ? 'primary' : 'outline'}
+                size="sm"
+                className="text-xs"
+                onClick={() => {
+                  if (isVoiceActive && isRecording) stopRecognition()
+                  setIsVoiceActive(!isVoiceActive)
+                }}
+              >
+                <Mic className="w-3.5 h-3.5 mr-1" />
+                {isVoiceActive ? 'Voice Mode Active' : 'Enable Voice Mode'}
+              </Button>
             </div>
 
-            {/* Voice Waveform Indicator if Voice active */}
+            {voiceError && (
+              <p className="text-xs text-error bg-error/10 border border-error/20 rounded-lg px-3 py-2">
+                {voiceError}
+              </p>
+            )}
+
             {isVoiceActive && (
               <motion.div
                 initial={{ opacity: 0, height: 0 }}
@@ -218,6 +262,11 @@ function PracticeRoomContent({ sessionData, onSessionCompleted }) {
                     />
                   ))}
                 </div>
+                {interimTranscript && (
+                  <p className="text-xs text-text-muted italic text-center max-w-md">
+                    {interimTranscript}
+                  </p>
+                )}
                 <Button
                   variant={isRecording ? 'error' : 'primary'}
                   size="sm"
@@ -261,7 +310,6 @@ function PracticeRoomContent({ sessionData, onSessionCompleted }) {
             </div>
           </div>
         ) : (
-          /* Render Instant Feedback Card */
           <div className="space-y-4 pt-4 border-t border-border-default">
             <FeedbackCard evaluation={currentEvaluation} />
 

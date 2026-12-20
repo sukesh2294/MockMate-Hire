@@ -1,6 +1,5 @@
-import { createContext, useContext, useMemo, useState } from 'react'
-
-const AvatarContext = createContext(null)
+import { useMemo, useState } from 'react'
+import { AvatarContext } from './avatarContext'
 
 export function AvatarProvider({ children }) {
   const [status, setStatus] = useState('idle')
@@ -25,12 +24,4 @@ export function AvatarProvider({ children }) {
   )
 
   return <AvatarContext.Provider value={value}>{children}</AvatarContext.Provider>
-}
-
-export function useAvatar() {
-  const context = useContext(AvatarContext)
-  if (!context) {
-    throw new Error('useAvatar must be used inside AvatarProvider')
-  }
-  return context
 }

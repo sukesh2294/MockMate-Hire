@@ -5,6 +5,7 @@ import { CandidateLayout } from '../layouts/CandidateLayout'
 import { ProtectedRoute } from './ProtectedRoute'
 import { LazyPage } from './LazyPage'
 import { AuthRedirect } from './AuthRedirect'
+import { RoleHomeRedirect } from './RoleHomeRedirect'
 import {
   LandingPage,
   LoginPage,
@@ -40,6 +41,10 @@ export const router = createBrowserRouter([
       {
         path: '/auth/signup/*',
         element: <LazyPage><SignupPage /></LazyPage>,
+      },
+      {
+        path: '/auth/callback',
+        element: <RoleHomeRedirect />,
       },
       {
         path: '/login',

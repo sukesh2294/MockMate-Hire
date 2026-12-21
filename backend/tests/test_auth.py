@@ -146,3 +146,70 @@ async def test_role_protected_endpoints_enforce_role(
     set_auth_user(seeded_users["rec_a"])
     rec_hitting_candidate = await api_client.get("/api/candidates/me/resumes")
     assert rec_hitting_candidate.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_me_provisions_recruiter_when_public_metadata_role_present(api_client: AsyncClient):
+    with patch(
+        "app.services.auth_service.verify_clerk_token",
+        new=AsyncMock(
+            return_value={
+                "sub": "clerk-new-recruiter",
+                "email": "new.recruiter@example.com",
+                "public_metadata": {"role": "recruiter"},
+            }
+        ),
+    ):
+        res = await api_client.get("/api/me", headers={"Authorization": "Bearer mocked-token"})
+    assert res.status_code == 200
+    assert res.json()["role"] == "recruiter"
+
+
+@pytest.mark.asyncio
+async def test_me_defaults_to_candidate_when_public_metadata_absent_or_invalid(api_client: AsyncClient):
+    with patch(
+        "app.services.auth_service.verify_clerk_token",
+        new=AsyncMock(
+            return_value={
+                "sub": "clerk-no-meta-recruiter",
+                "email": "nometa@example.com",
+            }
+        ),
+    ):
+        res = await api_client.get("/api/me", headers={"Authorization": "Bearer mocked-token"})
+    assert res.status_code == 200
+    assert res.json()["role"] == "candidate"
+
+    with patch(
+        "app.services.auth_service.verify_clerk_token",
+        new=AsyncMock(
+            return_value={
+                "sub": "clerk-invalid-role",
+                "email": "badrole@example.com",
+                "public_metadata": {"role": "superadmin"},
+            }
+        ),
+    ):
+        res2 = await api_client.get("/api/me", headers={"Authorization": "Bearer mocked-token"})
+    assert res2.status_code == 200
+    assert res2.json()["role"] == "candidate"
+
+
+@pytest.mark.asyncio
+async def test_me_handles_provisioning_failure_without_fake_user(api_client: AsyncClient):
+    from fastapi import HTTPException, status
+
+    with patch(
+        "app.services.auth_service.verify_clerk_token",
+        new=AsyncMock(return_value={"sub": "clerk-fail", "email": "fail@example.com"}),
+    ), patch(
+        "app.services.auth_service.get_or_create_user",
+        new=AsyncMock(
+            side_effect=HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Database unavailable",
+            )
+        ),
+    ):
+        res = await api_client.get("/api/me", headers={"Authorization": "Bearer mocked-token"})
+    assert res.status_code == 503

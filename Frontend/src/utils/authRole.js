@@ -28,10 +28,19 @@ export function parseRoleFromSearch(search) {
   return readStoredRole()
 }
 
-/** Post-auth destination for each role. */
-export function getRedirectUrlForRole(role) {
+/** Strict authorized dashboard path for a backend-verified role (never guesses a default). */
+export function getAuthorizedDashboardPath(role) {
+  if (role === 'recruiter') return '/recruiter/dashboard'
   if (role === 'candidate') return '/candidate/dashboard'
-  return '/recruiter/dashboard'
+  return null
+}
+
+/** Post-auth redirect route that resolves the user's real dashboard from /api/me. */
+export const POST_AUTH_CALLBACK_PATH = '/auth/callback'
+
+/** Post-auth destination hint for each role (always verified against /api/me on callback). */
+export function getRedirectUrlForRole(role) {
+  return getAuthorizedDashboardPath(role) || POST_AUTH_CALLBACK_PATH
 }
 
 /** Human-readable label shown on auth screens. */

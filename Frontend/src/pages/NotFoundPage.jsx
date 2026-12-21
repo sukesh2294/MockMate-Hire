@@ -16,7 +16,7 @@ export default function NotFoundPage() {
         </p>
         <div className="flex flex-col sm:flex-row gap-3 justify-center">
           <Link to="/"><Button>Go Home</Button></Link>
-          <Link to="/recruiter/dashboard"><Button variant="secondary">Dashboard</Button></Link>
+          <Link to="/auth/callback"><Button variant="secondary">Dashboard</Button></Link>
         </div>
       </div>
     </div>

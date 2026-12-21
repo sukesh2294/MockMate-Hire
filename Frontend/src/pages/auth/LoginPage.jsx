@@ -3,7 +3,7 @@ import { Link, Navigate, useLocation } from 'react-router-dom'
 import { AuthLayout } from '../../layouts/AuthLayout'
 import { Badge } from '../../components/ui/Badge'
 import { clerkAppearance } from '../../config/clerk'
-import { buildAuthPath, getRedirectUrlForRole, getRoleLabel, parseRoleFromSearch } from '../../utils/authRole'
+import { buildAuthPath, getRoleLabel, parseRoleFromSearch, POST_AUTH_CALLBACK_PATH } from '../../utils/authRole'
 
 const SIGN_IN_PATH = '/auth/login'
 
@@ -11,7 +11,7 @@ export default function LoginPage() {
   const location = useLocation()
   const role = parseRoleFromSearch(location.search)
   const roleLabel = getRoleLabel(role)
-  const redirectUrl = getRedirectUrlForRole(role)
+  const redirectUrl = POST_AUTH_CALLBACK_PATH
 
   return (
     <AuthLayout

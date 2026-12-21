@@ -36,7 +36,7 @@ export function Navbar({ onActionClick = () => {} }) {
               <Button size="sm" onClick={() => onActionClick('starthiring')}>Start Hiring</Button>
             </SignedOut>
             <SignedIn>
-              <Link to="/recruiter/dashboard"><Button variant="ghost" size="sm">Dashboard</Button></Link>
+              <Link to="/auth/callback"><Button variant="ghost" size="sm">Dashboard</Button></Link>
               <UserButton afterSignOutUrl="/" />
             </SignedIn>
           </div>
@@ -66,7 +66,7 @@ export function Navbar({ onActionClick = () => {} }) {
                 <Button className="w-full" onClick={() => { setOpen(false); onActionClick('starthiring') }}>Start Hiring</Button>
               </SignedOut>
               <SignedIn>
-                <Link to="/recruiter/dashboard" onClick={() => setOpen(false)}><Button className="w-full">Dashboard</Button></Link>
+                <Link to="/auth/callback" onClick={() => setOpen(false)}><Button className="w-full">Dashboard</Button></Link>
               </SignedIn>
             </div>
           </motion.div>

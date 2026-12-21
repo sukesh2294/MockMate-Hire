@@ -8,8 +8,8 @@ export const clerkConfig = {
   publishableKey: clerkPubKey,
   signInUrl: '/auth/login',
   signUpUrl: '/auth/signup',
-  signInFallbackRedirectUrl: '/recruiter/dashboard',
-  signUpFallbackRedirectUrl: '/recruiter/dashboard',
+  signInFallbackRedirectUrl: '/auth/callback',
+  signUpFallbackRedirectUrl: '/auth/callback',
 }
 
 /**

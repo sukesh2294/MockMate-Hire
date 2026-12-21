@@ -154,7 +154,16 @@ export default function PracticeDashboardPage() {
                     return (
                       <Card
                         key={domain.id}
+                        role="button"
+                        tabIndex={0}
+                        aria-pressed={isSelected}
                         onClick={() => setSelectedDomain(domain.id)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault()
+                            setSelectedDomain(domain.id)
+                          }
+                        }}
                         className={`p-5 cursor-pointer transition-all border ${isSelected
                             ? 'bg-brand-primary/10 border-brand-primary ring-2 ring-brand-primary/30 shadow-md'
                             : 'bg-bg-card hover:bg-bg-surface border-border-default'

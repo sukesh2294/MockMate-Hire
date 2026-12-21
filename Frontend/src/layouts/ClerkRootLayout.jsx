@@ -1,11 +1,15 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { ClerkProvider, useAuth } from '@clerk/clerk-react'
 import { Outlet, useNavigate } from 'react-router-dom'
+import { useQueryClient } from '@tanstack/react-query'
 import { clerkConfig } from '../config/clerk'
 import { setAuthTokenProvider } from '../api/axios'
+import { clearAuthRole } from '../utils/authRole'
 
 function ClerkTokenProvider() {
-  const { getToken } = useAuth()
+  const { getToken, isLoaded, isSignedIn, userId } = useAuth()
+  const queryClient = useQueryClient()
+  const prevUserIdRef = useRef(null)
 
   useEffect(() => {
     setAuthTokenProvider(async () => {
@@ -18,6 +22,19 @@ function ClerkTokenProvider() {
     })
     return () => setAuthTokenProvider(null)
   }, [getToken])
+
+  // Clear cached backend profile/role whenever user signs out or switches accounts.
+  useEffect(() => {
+    if (!isLoaded) return
+    const prevUserId = prevUserIdRef.current
+    if (!isSignedIn || (prevUserId && prevUserId !== userId)) {
+      queryClient.removeQueries({ queryKey: ['currentUser'] })
+      if (!isSignedIn) {
+        clearAuthRole()
+      }
+    }
+    prevUserIdRef.current = isSignedIn ? userId : null
+  }, [isLoaded, isSignedIn, userId, queryClient])
 
   return <Outlet />
 }

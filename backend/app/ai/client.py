@@ -1,12 +1,15 @@
 """Reusable, provider-independent AI client layer with timeouts, retries, validation & telemetry."""
 import asyncio
+import atexit
 import json
 import random
+import threading
 import time
 import weakref
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from typing import Any, Generic, List, Optional, Protocol, Tuple, Type, TypeVar
+from typing import Any, Callable, Generic, List, Optional, Protocol, Tuple, Type, TypeVar
 
 from langchain_core.messages import BaseMessage, HumanMessage
 from pydantic import BaseModel, ValidationError
@@ -15,6 +18,7 @@ from app.ai.errors import (
     AIConfigurationError,
     AIError,
     AIInvalidStructuredOutputError,
+    AIProviderUnavailableError,
     classify_provider_error,
 )
 from app.ai.prompts.base import PromptTemplate
@@ -100,10 +104,119 @@ class LLMBackend(Protocol):
         ...
 
 
+class ExecutorSaturatedError(RuntimeError):
+    """Raised when all bounded executor worker slots are currently occupied."""
+
+
+class BoundedExecutor:
+    """ThreadPoolExecutor with fail-fast saturation and thread-owned slot release.
+
+    Unlike `asyncio.Semaphore` around `asyncio.wait_for(loop.run_in_executor(...))`,
+    capacity is ONLY released inside the worker thread's `finally` block — so caller
+    cancellation or timeout NEVER frees a slot while the underlying HTTP thread is
+    still executing, and submission queues can never grow unboundedly.
+    """
+
+    def __init__(self, max_workers: int, thread_name_prefix: str) -> None:
+        self._max_workers = max(1, int(max_workers))
+        self._executor = ThreadPoolExecutor(
+            max_workers=self._max_workers,
+            thread_name_prefix=thread_name_prefix,
+        )
+        self._lock = threading.Lock()
+        self._in_flight = 0
+        self._max_observed_in_flight = 0
+        self._shutting_down = False
+
+    async def submit_async(
+        self, loop: asyncio.AbstractEventLoop, fn: Callable[..., Any], *args: Any, **kwargs: Any
+    ) -> Any:
+        with self._lock:
+            if self._shutting_down:
+                raise ExecutorSaturatedError("AI executor is shutting down.")
+            if self._in_flight >= self._max_workers:
+                raise ExecutorSaturatedError(
+                    f"AI executor saturated ({self._in_flight}/{self._max_workers} active)."
+                )
+            self._in_flight += 1
+            if self._in_flight > self._max_observed_in_flight:
+                self._max_observed_in_flight = self._in_flight
+
+        def _wrapped() -> Any:
+            try:
+                return fn(*args, **kwargs)
+            finally:
+                with self._lock:
+                    self._in_flight = max(0, self._in_flight - 1)
+
+        try:
+            future = loop.run_in_executor(self._executor, _wrapped)
+        except Exception:
+            with self._lock:
+                self._in_flight = max(0, self._in_flight - 1)
+            raise
+        return await future
+
+    def stats(self) -> dict[str, int | bool]:
+        with self._lock:
+            return {
+                "max_workers": self._max_workers,
+                "in_flight": self._in_flight,
+                "max_observed_in_flight": self._max_observed_in_flight,
+                "shutting_down": self._shutting_down,
+            }
+
+    def shutdown(self, wait: bool = False) -> None:
+        with self._lock:
+            if self._shutting_down:
+                return
+            self._shutting_down = True
+        self._executor.shutdown(wait=wait, cancel_futures=True)
+
+
 _MAX_MODEL_CACHE_SIZE = 8
 _loop_semaphores: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[int, asyncio.Semaphore]]" = (
     weakref.WeakKeyDictionary()
 )
+_gemini_executor_lock = threading.Lock()
+_gemini_executor: Optional[BoundedExecutor] = None
+_gemini_executor_max_workers: int = 0
+
+
+def _get_gemini_executor(max_workers: int) -> BoundedExecutor:
+    """Return a shared singleton BoundedExecutor for synchronous Gemini REST calls.
+
+    langchain-google-genai 2.1.12 explicitly rewrites transport='rest' to
+    'grpc_asyncio' inside ChatGoogleGenerativeAI.async_client, which hangs on
+    affected environments. Running the sync REST client in a BoundedExecutor
+    keeps FastAPI's event loop non-blocking, honors real HTTP timeouts, and
+    prevents unbounded thread/queue growth on cancellation or bursts.
+    """
+    global _gemini_executor, _gemini_executor_max_workers
+    workers = max(1, int(max_workers))
+    with _gemini_executor_lock:
+        if _gemini_executor is None or _gemini_executor_max_workers != workers:
+            if _gemini_executor is not None:
+                _gemini_executor.shutdown(wait=False)
+            _gemini_executor = BoundedExecutor(
+                max_workers=workers,
+                thread_name_prefix="gemini-rest",
+            )
+            _gemini_executor_max_workers = workers
+        return _gemini_executor
+
+
+def shutdown_gemini_executor(wait: bool = False) -> None:
+    """Idempotently shut down the shared Gemini REST executor during teardown."""
+    global _gemini_executor, _gemini_executor_max_workers
+    with _gemini_executor_lock:
+        if _gemini_executor is not None:
+            _gemini_executor.shutdown(wait=wait)
+            _gemini_executor = None
+            _gemini_executor_max_workers = 0
+
+
+atexit.register(shutdown_gemini_executor)
 
 
 def _get_concurrency_semaphore(limit: int) -> asyncio.Semaphore:
@@ -134,6 +247,7 @@ class LangChainLLMBackend:
         self._selection = selection
         self._cfg = cfg
         self._model_cache: "OrderedDict[Tuple[str, str, float, float], Any]" = OrderedDict()
+        self._cache_lock = threading.Lock()
 
     def _build_model(self, *, temperature: float, timeout_seconds: float):
         cache_key = (
@@ -142,10 +256,11 @@ class LangChainLLMBackend:
             round(float(temperature), 3),
             round(float(timeout_seconds), 2),
         )
-        cached = self._model_cache.get(cache_key)
-        if cached is not None:
-            self._model_cache.move_to_end(cache_key)
-            return cached
+        with self._cache_lock:
+            cached = self._model_cache.get(cache_key)
+            if cached is not None:
+                self._model_cache.move_to_end(cache_key)
+                return cached
 
         if self._selection.provider == "gemini":
             from langchain_google_genai import ChatGoogleGenerativeAI
@@ -156,6 +271,7 @@ class LangChainLLMBackend:
                 temperature=temperature,
                 timeout=timeout_seconds,
                 max_retries=0,
+                transport="rest",
             )
         elif self._selection.provider == "openai":
             from langchain_openai import ChatOpenAI
@@ -175,9 +291,10 @@ class LangChainLLMBackend:
                 operation="build_model",
             )
 
-        self._model_cache[cache_key] = model
-        while len(self._model_cache) > _MAX_MODEL_CACHE_SIZE:
-            self._model_cache.popitem(last=False)
+        with self._cache_lock:
+            self._model_cache[cache_key] = model
+            while len(self._model_cache) > _MAX_MODEL_CACHE_SIZE:
+                self._model_cache.popitem(last=False)
         return model
 
     async def ainvoke_text(
@@ -187,8 +304,27 @@ class LangChainLLMBackend:
         temperature: float,
         timeout_seconds: float,
     ) -> Tuple[str, Any]:
-        model = self._build_model(temperature=temperature, timeout_seconds=timeout_seconds)
-        raw = await model.ainvoke(messages)
+        if self._selection.provider == "gemini":
+            def _invoke_gemini():
+                model = self._build_model(temperature=temperature, timeout_seconds=timeout_seconds)
+                return model.invoke(messages, timeout=timeout_seconds)
+
+            loop = asyncio.get_running_loop()
+            executor = _get_gemini_executor(self._cfg.AI_MAX_CONCURRENCY)
+            try:
+                raw = await executor.submit_async(loop, _invoke_gemini)
+            except ExecutorSaturatedError as exc:
+                err = AIProviderUnavailableError(
+                    "AI provider capacity temporarily saturated. Please retry shortly.",
+                    provider=self._selection.provider,
+                    model=self._selection.model,
+                    operation="ainvoke_text",
+                )
+                err.retryable = False
+                raise err from exc
+        else:
+            model = self._build_model(temperature=temperature, timeout_seconds=timeout_seconds)
+            raw = await model.ainvoke(messages)
         return extract_text_content(getattr(raw, "content", None)), raw
 
     async def ainvoke_structured(
@@ -199,9 +335,29 @@ class LangChainLLMBackend:
         temperature: float,
         timeout_seconds: float,
     ) -> Tuple[Any, Any]:
-        model = self._build_model(temperature=temperature, timeout_seconds=timeout_seconds)
-        runnable = model.with_structured_output(schema_cls, include_raw=True)
-        result = await runnable.ainvoke(messages)
+        if self._selection.provider == "gemini":
+            def _invoke_gemini_structured():
+                model = self._build_model(temperature=temperature, timeout_seconds=timeout_seconds)
+                runnable = model.with_structured_output(schema_cls, include_raw=True)
+                return runnable.invoke(messages, timeout=timeout_seconds)
+
+            loop = asyncio.get_running_loop()
+            executor = _get_gemini_executor(self._cfg.AI_MAX_CONCURRENCY)
+            try:
+                result = await executor.submit_async(loop, _invoke_gemini_structured)
+            except ExecutorSaturatedError as exc:
+                err = AIProviderUnavailableError(
+                    "AI provider capacity temporarily saturated. Please retry shortly.",
+                    provider=self._selection.provider,
+                    model=self._selection.model,
+                    operation="ainvoke_structured",
+                )
+                err.retryable = False
+                raise err from exc
+        else:
+            model = self._build_model(temperature=temperature, timeout_seconds=timeout_seconds)
+            runnable = model.with_structured_output(schema_cls, include_raw=True)
+            result = await runnable.ainvoke(messages)
         if isinstance(result, dict) and "parsed" in result:
             parsing_error = result.get("parsing_error")
             if parsing_error is not None:

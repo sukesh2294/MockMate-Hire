@@ -139,8 +139,8 @@ export default function CandidatesPage() {
         <SearchInput
           placeholder="Search name, email, or role…"
           value={search}
-          onChange={(v) => {
-            setSearch(v)
+          onChange={(e) => {
+            setSearch(e.target.value)
             setPage(1)
           }}
           className="w-full md:w-72"
@@ -246,7 +246,7 @@ export default function CandidatesPage() {
               <p className="text-xs text-text-muted tabular-nums">
                 Showing {(safePage - 1) * PAGE_SIZE + 1}–{Math.min(safePage * PAGE_SIZE, filtered.length)} of {filtered.length}
               </p>
-              <Pagination page={safePage} totalPages={totalPages} onChange={setPage} />
+              <Pagination currentPage={safePage} totalPages={totalPages} onPageChange={setPage} />
             </div>
           )}
         </Card>

@@ -6,7 +6,8 @@ export function Card({ children, className, hover, padding = true, ...props }) {
       className={cn(
         'bg-bg-card rounded-xl border border-border-default shadow-sm',
         padding && 'p-6',
-        hover && 'transition-shadow hover:shadow-md cursor-pointer',
+        hover && 'transition-shadow hover:shadow-md',
+        props.onClick && 'cursor-pointer',
         className,
       )}
       {...props}

@@ -53,7 +53,14 @@ export default function LandingPage() {
           </p>
           <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
             <Button size="lg" icon={ArrowRight} onClick={() => openRoleModal('starthiring')}>Start Hiring</Button>
-            <Button size="lg" variant="secondary" icon={Play}>Watch Demo</Button>
+            <Button
+              size="lg"
+              variant="secondary"
+              icon={Play}
+              onClick={() => document.getElementById('how-it-works')?.scrollIntoView({ behavior: 'smooth' })}
+            >
+              Watch Demo
+            </Button>
           </div>
         </motion.div>
 

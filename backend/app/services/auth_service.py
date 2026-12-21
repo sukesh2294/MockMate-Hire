@@ -15,6 +15,25 @@ from app.schemas.user import UserRead
 logger = logging.getLogger(__name__)
 
 ALLOWED_ROLES = {"candidate", "recruiter"}
+ROLE_ALIASES = {
+    "candidate": "candidate",
+    "recruiter": "recruiter",
+    "hr": "recruiter",
+}
+
+
+def normalize_role(raw_role: Any) -> Optional[str]:
+    """Normalize role string to canonical role ('candidate' | 'recruiter').
+
+    Returns None for missing or unrecognized values so callers never silently
+    miscategorize unexpected roles without explicit handling.
+    """
+    if not isinstance(raw_role, str):
+        return None
+    cleaned = raw_role.strip().lower()
+    if not cleaned:
+        return None
+    return ROLE_ALIASES.get(cleaned)
 
 _jwks_cache: Optional[Dict[str, Any]] = None
 _jwks_fetched_at: float = 0.0
@@ -111,12 +130,17 @@ def extract_trusted_role(payload: Dict[str, Any]) -> str:
 
     Client-writable `unsafe_metadata`, generic `metadata`, and arbitrary top-level
     `role` claims are intentionally ignored to prevent privilege escalation.
+    Normalizes case/whitespace and maps trusted `hr` alias to canonical `recruiter`.
     """
     public_meta = payload.get("public_metadata")
-    if isinstance(public_meta, dict):
-        candidate_role = public_meta.get("role")
-        if isinstance(candidate_role, str) and candidate_role in ALLOWED_ROLES:
-            return candidate_role
+    if isinstance(public_meta, dict) and "role" in public_meta:
+        raw_role = public_meta.get("role")
+        normalized = normalize_role(raw_role)
+        if normalized is not None:
+            return normalized
+        logger.warning("Ignoring unrecognized public_metadata.role value during provisioning.")
+    elif public_meta is None:
+        logger.info("Clerk JWT missing public_metadata claim; provisioning default candidate role.")
     return "candidate"
 
 
@@ -179,4 +203,20 @@ async def get_or_create_user(db: AsyncSession, payload: Dict[str, Any]) -> User:
 async def authenticate_user(db: AsyncSession, token: str) -> UserRead:
     payload = await verify_clerk_token(token)
     user = await get_or_create_user(db, payload)
+    canonical_role = normalize_role(user.role)
+    if canonical_role is None:
+        logger.error("User account has unrecognized role value in database.")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account role is invalid or not configured. Contact an administrator.",
+        )
+    if user.role != canonical_role:
+        user_data = UserRead(
+            id=user.id,
+            email=user.email,
+            first_name=user.first_name,
+            last_name=user.last_name,
+            role=canonical_role,
+        )
+        return user_data
     return UserRead.model_validate(user)

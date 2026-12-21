@@ -213,3 +213,76 @@ async def test_me_handles_provisioning_failure_without_fake_user(api_client: Asy
     ):
         res = await api_client.get("/api/me", headers={"Authorization": "Bearer mocked-token"})
     assert res.status_code == 503
+
+
+def test_normalize_role_handles_hr_and_case_variants_without_defaulting():
+    from app.services.auth_service import normalize_role
+
+    assert normalize_role("candidate") == "candidate"
+    assert normalize_role(" Candidate ") == "candidate"
+    assert normalize_role("recruiter") == "recruiter"
+    assert normalize_role("Recruiter") == "recruiter"
+    assert normalize_role("hr") == "recruiter"
+    assert normalize_role(" HR ") == "recruiter"
+    assert normalize_role("") is None
+    assert normalize_role(None) is None
+    assert normalize_role("admin") is None
+    assert normalize_role("superadmin") is None
+
+
+@pytest.mark.asyncio
+async def test_me_provisions_hr_alias_as_recruiter_and_blocks_unsafe_hr(api_client: AsyncClient):
+    with patch(
+        "app.services.auth_service.verify_clerk_token",
+        new=AsyncMock(
+            return_value={
+                "sub": "clerk-hr-user",
+                "email": "hr@example.com",
+                "public_metadata": {"role": "HR"},
+            }
+        ),
+    ):
+        res = await api_client.get("/api/me", headers={"Authorization": "Bearer mocked-token"})
+    assert res.status_code == 200
+    assert res.json()["role"] == "recruiter"
+
+    with patch(
+        "app.services.auth_service.verify_clerk_token",
+        new=AsyncMock(
+            return_value={
+                "sub": "clerk-unsafe-hr",
+                "email": "unsafehr@example.com",
+                "unsafe_metadata": {"role": "HR"},
+            }
+        ),
+    ):
+        res2 = await api_client.get("/api/me", headers={"Authorization": "Bearer mocked-token"})
+    assert res2.status_code == 200
+    assert res2.json()["role"] == "candidate"
+
+
+@pytest.mark.asyncio
+async def test_authenticate_user_normalizes_legacy_db_hr_and_rejects_invalid_db_role(
+    api_client: AsyncClient, db_session: AsyncSession
+):
+    from app.models.user import User
+
+    hr_user = User(id="hr-legacy", clerk_id="clerk-hr-legacy", email="hr.legacy@example.com", role="HR")
+    bad_user = User(id="bad-role", clerk_id="clerk-bad-role", email="bad.role@example.com", role="unknown")
+    db_session.add_all([hr_user, bad_user])
+    await db_session.commit()
+
+    with patch(
+        "app.services.auth_service.verify_clerk_token",
+        new=AsyncMock(return_value={"sub": "clerk-hr-legacy", "email": "hr.legacy@example.com"}),
+    ):
+        res = await api_client.get("/api/me", headers={"Authorization": "Bearer mocked-token"})
+    assert res.status_code == 200
+    assert res.json()["role"] == "recruiter"
+
+    with patch(
+        "app.services.auth_service.verify_clerk_token",
+        new=AsyncMock(return_value={"sub": "clerk-bad-role", "email": "bad.role@example.com"}),
+    ):
+        res_bad = await api_client.get("/api/me", headers={"Authorization": "Bearer mocked-token"})
+    assert res_bad.status_code == 403

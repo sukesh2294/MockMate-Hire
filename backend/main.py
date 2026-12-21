@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.ai.client import shutdown_gemini_executor
 from app.api.routes import router as api_router
 from app.api.routes.health import get_process_rss_mb
 from app.core.config import settings
@@ -28,7 +29,8 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
-        logger.info("Shutting down %s; disposing database engine.", settings.PROJECT_NAME)
+        logger.info("Shutting down %s; closing Gemini executor and database engine.", settings.PROJECT_NAME)
+        shutdown_gemini_executor(wait=False)
         await engine.dispose()
 
 

@@ -45,6 +45,8 @@ async def test_live_gemini_llm_connectivity():
     llm_cfg = resolve_llm_config(cfg)
     assert llm_cfg.provider == "gemini"
 
+    # Warm one-time SDK import so timeout measures actual provider HTTP latency
+    import langchain_google_genai  # noqa: F401
     from langchain_core.messages import HumanMessage
 
     client = AIClient(cfg=cfg, selection=llm_cfg)

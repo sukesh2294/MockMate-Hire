@@ -1,16 +1,24 @@
 import { Link } from 'react-router-dom'
 import { SignedIn, SignedOut, RedirectToSignIn, useAuth, useClerk } from '@clerk/clerk-react'
+import { useQueryClient } from '@tanstack/react-query'
 import { ShieldAlert } from 'lucide-react'
 import { useCurrentUser } from '../hooks/useCurrentUser'
 import { LoadingScreen } from '../components/ui/Spinner'
 import { ErrorState } from '../components/ui/ErrorState'
 import { Button } from '../components/ui/Button'
-import { getAuthorizedDashboardPath } from '../utils/authRole'
+import { clearAuthRole, getAuthorizedDashboardPath, normalizeRole } from '../utils/authRole'
 
 export function ProtectedRoute({ children, allowedRoles = [] }) {
   const { isLoaded, isSignedIn } = useAuth()
   const { signOut } = useClerk()
+  const queryClient = useQueryClient()
   const { data: currentUser, isPending, isError, error, refetch } = useCurrentUser()
+
+  const handleSignOut = async () => {
+    queryClient.removeQueries({ queryKey: ['currentUser'] })
+    clearAuthRole()
+    await signOut({ redirectUrl: '/' })
+  }
 
   if (!isLoaded) {
     return <LoadingScreen message="Checking authentication..." />
@@ -28,18 +36,22 @@ export function ProtectedRoute({ children, allowedRoles = [] }) {
   if (isError || !currentUser) {
     return (
       <div className="min-h-screen bg-bg-base flex items-center justify-center p-6">
-        <ErrorState
-          title="Unable to verify your account"
-          message={error?.message || 'We could not load your role permissions. Please try again.'}
-          onRetry={() => refetch()}
-        />
+        <div className="space-y-4 text-center">
+          <ErrorState
+            title="Unable to verify your account"
+            message={error?.message || 'We could not load your role permissions. Please try again.'}
+            onRetry={() => refetch()}
+          />
+          <Button variant="outline" onClick={handleSignOut}>Sign Out</Button>
+        </div>
       </div>
     )
   }
 
-  const ownDashboard = getAuthorizedDashboardPath(currentUser.role)
-  if (allowedRoles.length && (!ownDashboard || !allowedRoles.includes(currentUser.role))) {
-    const roleLabel = currentUser.role ? currentUser.role.charAt(0).toUpperCase() + currentUser.role.slice(1) : 'Unknown'
+  const canonicalRole = normalizeRole(currentUser.role)
+  const ownDashboard = getAuthorizedDashboardPath(canonicalRole)
+  if (allowedRoles.length && (!canonicalRole || !ownDashboard || !allowedRoles.includes(canonicalRole))) {
+    const roleLabel = canonicalRole ? canonicalRole.charAt(0).toUpperCase() + canonicalRole.slice(1) : 'Unrecognized'
     return (
       <div className="min-h-screen bg-bg-base flex items-center justify-center p-6">
         <div className="max-w-md w-full text-center space-y-5 rounded-2xl border border-border-default bg-bg-card p-8 shadow-sm">
@@ -58,7 +70,7 @@ export function ProtectedRoute({ children, allowedRoles = [] }) {
                 <Button variant="primary">Go to My Dashboard</Button>
               </Link>
             )}
-            <Button variant="outline" onClick={() => signOut({ redirectUrl: '/' })}>
+            <Button variant="outline" onClick={handleSignOut}>
               Sign Out
             </Button>
           </div>

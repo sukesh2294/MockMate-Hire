@@ -14,6 +14,11 @@ DEFAULT_QUESTIONS = [
     {"text": "How do you ensure quality in your work?", "type": "behavioral", "difficulty": "medium"},
     {"text": "Explain a technology you recently used and why.", "type": "technical", "difficulty": "hard"},
     {"text": "How do you prioritize tasks during an interview?", "type": "behavioral", "difficulty": "easy"},
+    {"text": "Walk through a system or feature you designed from scratch.", "type": "technical", "difficulty": "hard"},
+    {"text": "How do you debug a production issue under time pressure?", "type": "technical", "difficulty": "medium"},
+    {"text": "Describe a time you collaborated across teams to ship a project.", "type": "behavioral", "difficulty": "medium"},
+    {"text": "What trade-offs do you evaluate when optimizing performance?", "type": "technical", "difficulty": "hard"},
+    {"text": "How do you handle conflicting feedback or changing requirements?", "type": "behavioral", "difficulty": "medium"},
 ]
 
 
@@ -29,13 +34,22 @@ async def create_interview(db: AsyncSession, recruiter_id: str, payload: Intervi
     await db.flush()
 
     questions = []
-    for index, question_source in enumerate(DEFAULT_QUESTIONS[: payload.question_count], start=1):
+    for index in range(1, payload.question_count + 1):
+        if index <= len(DEFAULT_QUESTIONS):
+            question_source = DEFAULT_QUESTIONS[index - 1]
+            text = question_source["text"]
+            q_type = question_source["type"]
+            difficulty = question_source["difficulty"]
+        else:
+            text = f"Share an additional example relevant to {payload.role} ({payload.experience_level}) demonstrating ownership and measurable impact (#{index})."
+            q_type = "technical" if index % 2 == 0 else "behavioral"
+            difficulty = "medium"
         questions.append(
             Question(
                 interview_id=interview.id,
-                text=question_source["text"],
-                type=question_source["type"],
-                difficulty=question_source["difficulty"],
+                text=text,
+                type=q_type,
+                difficulty=difficulty,
                 position=index,
             )
         )

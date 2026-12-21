@@ -15,6 +15,7 @@ from langchain_google_genai import ChatGoogleGenerativeAI, GoogleGenerativeAIEmb
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langgraph.graph import END, StateGraph
 
+from app.ai.client import BoundedExecutor, ExecutorSaturatedError
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
@@ -23,9 +24,10 @@ load_dotenv()
 load_dotenv(".env")
 load_dotenv(".env.local")
 
-# Thread-safe cached global vectorstore
+# Thread-safe cached global vectorstore & bounded fail-fast REST executor for Gemini calls
 _vectorstore: Optional[Chroma] = None
 _vectorstore_lock = threading.Lock()
+_voice_llm_executor = BoundedExecutor(max_workers=2, thread_name_prefix="voice-gemini-rest")
 
 
 def get_vectorstore() -> Optional[Chroma]:
@@ -90,7 +92,8 @@ def create_workflow(session_id: str, candidate_id: str, questions_list: list[str
         google_api_key=settings.effective_google_api_key,
         temperature=0.7,
         timeout=settings.VOICE_LLM_TIMEOUT_SECONDS,
-        max_retries=1,
+        max_retries=0,
+        transport="rest",
     )
 
     vectorstore = get_vectorstore()
@@ -214,8 +217,22 @@ def create_workflow(session_id: str, candidate_id: str, questions_list: list[str
         if not any(not isinstance(m, SystemMessage) for m in valid_msgs):
             valid_msgs.append(HumanMessage(content="Hello! Please begin the interview and ask the first question."))
 
-        # ASYNC invocation to prevent event loop blocking
-        message = await llm_with_tools.ainvoke(valid_msgs)
+        # Run sync REST transport in fail-fast BoundedExecutor (thread owns slot until exit;
+        # langchain-google-genai 2.1.12 rewrites transport='rest' to grpc_asyncio in ainvoke).
+        loop = asyncio.get_running_loop()
+        try:
+            message = await asyncio.wait_for(
+                _voice_llm_executor.submit_async(
+                    loop,
+                    llm_with_tools.invoke,
+                    valid_msgs,
+                    timeout=settings.VOICE_LLM_TIMEOUT_SECONDS,
+                ),
+                timeout=settings.VOICE_LLM_TIMEOUT_SECONDS,
+            )
+        except ExecutorSaturatedError:
+            logger.warning("Voice LLM executor saturated for session_id=%s", session_id)
+            raise
 
         # Force string content
         if hasattr(message, "content"):

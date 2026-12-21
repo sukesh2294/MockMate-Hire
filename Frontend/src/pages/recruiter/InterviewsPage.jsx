@@ -160,8 +160,8 @@ export default function InterviewsPage() {
         <SearchInput
           placeholder="Search by role or level…"
           value={search}
-          onChange={(v) => {
-            setSearch(v)
+          onChange={(e) => {
+            setSearch(e.target.value)
             setPage(1)
           }}
           className="w-full md:w-72"
@@ -266,7 +266,7 @@ export default function InterviewsPage() {
               <p className="text-xs text-text-muted tabular-nums">
                 Showing {(safePage - 1) * PAGE_SIZE + 1}–{Math.min(safePage * PAGE_SIZE, filtered.length)} of {filtered.length}
               </p>
-              <Pagination page={safePage} totalPages={totalPages} onChange={setPage} />
+              <Pagination currentPage={safePage} totalPages={totalPages} onPageChange={setPage} />
             </div>
           )}
         </Card>

@@ -1,12 +1,29 @@
-/** Valid roles selected from the landing role modal. */
+/** Canonical roles supported by the backend authorization model. */
 export const AUTH_ROLES = ['recruiter', 'candidate']
+
+const ROLE_ALIASES = {
+  candidate: 'candidate',
+  recruiter: 'recruiter',
+  hr: 'recruiter',
+}
 
 const AUTH_ROLE_STORAGE_KEY = 'mockmate-auth-role'
 
-/** Remember role across Clerk multi-step auth (query params can drop). */
+/**
+ * Normalize raw role strings into canonical roles ('recruiter' | 'candidate').
+ * Returns null for missing or unrecognized values (never silently defaults to 'candidate').
+ */
+export function normalizeRole(rawRole) {
+  if (typeof rawRole !== 'string') return null
+  const cleaned = rawRole.trim().toLowerCase()
+  return ROLE_ALIASES[cleaned] || null
+}
+
+/** Remember selected login role hint across Clerk multi-step auth (never used for authorization). */
 export function persistAuthRole(role) {
-  if (AUTH_ROLES.includes(role)) {
-    sessionStorage.setItem(AUTH_ROLE_STORAGE_KEY, role)
+  const normalized = normalizeRole(role)
+  if (normalized) {
+    sessionStorage.setItem(AUTH_ROLE_STORAGE_KEY, normalized)
   }
 }
 
@@ -15,23 +32,21 @@ export function clearAuthRole() {
 }
 
 function readStoredRole() {
-  const stored = sessionStorage.getItem(AUTH_ROLE_STORAGE_KEY)
-  return AUTH_ROLES.includes(stored) ? stored : null
+  return normalizeRole(sessionStorage.getItem(AUTH_ROLE_STORAGE_KEY))
 }
 
-/**
- * Parse role from URL search params, falling back to session storage.
- */
+/** Parse login role hint from URL search params, falling back to session storage. */
 export function parseRoleFromSearch(search) {
-  const role = new URLSearchParams(search).get('role')
-  if (AUTH_ROLES.includes(role)) return role
+  const role = normalizeRole(new URLSearchParams(search).get('role'))
+  if (role) return role
   return readStoredRole()
 }
 
 /** Strict authorized dashboard path for a backend-verified role (never guesses a default). */
 export function getAuthorizedDashboardPath(role) {
-  if (role === 'recruiter') return '/recruiter/dashboard'
-  if (role === 'candidate') return '/candidate/dashboard'
+  const normalized = normalizeRole(role)
+  if (normalized === 'recruiter') return '/recruiter/dashboard'
+  if (normalized === 'candidate') return '/candidate/dashboard'
   return null
 }
 
@@ -43,14 +58,46 @@ export function getRedirectUrlForRole(role) {
   return getAuthorizedDashboardPath(role) || POST_AUTH_CALLBACK_PATH
 }
 
+/**
+ * Decide post-OTP navigation strictly from the backend-verified role.
+ * Never grants elevated access from client hints, and never silently dumps an
+ * explicit Recruiter/HR login onto the Candidate dashboard without warning.
+ */
+export function resolvePostAuthOutcome({ backendRole, intendedRole }) {
+  const canonicalBackend = normalizeRole(backendRole)
+  const canonicalIntended = normalizeRole(intendedRole)
+
+  if (!canonicalBackend) {
+    return { type: 'unresolved', destination: null, backendRole: null, intendedRole: canonicalIntended }
+  }
+
+  if (canonicalIntended === 'recruiter' && canonicalBackend === 'candidate') {
+    return {
+      type: 'role_mismatch',
+      destination: '/candidate/dashboard',
+      backendRole: canonicalBackend,
+      intendedRole: canonicalIntended,
+    }
+  }
+
+  return {
+    type: 'redirect',
+    destination: getAuthorizedDashboardPath(canonicalBackend),
+    backendRole: canonicalBackend,
+    intendedRole: canonicalIntended,
+  }
+}
+
 /** Human-readable label shown on auth screens. */
 export function getRoleLabel(role) {
-  if (role === 'candidate') return 'Candidate'
-  if (role === 'recruiter') return 'Recruiter / HR'
+  const normalized = normalizeRole(role)
+  if (normalized === 'candidate') return 'Candidate'
+  if (normalized === 'recruiter') return 'Recruiter / HR'
   return null
 }
 
 /** Preserve role when linking between login and signup. */
 export function buildAuthPath(basePath, role) {
-  return role ? `${basePath}?role=${role}` : basePath
+  const normalized = normalizeRole(role)
+  return normalized ? `${basePath}?role=${normalized}` : basePath
 }

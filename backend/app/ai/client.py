@@ -3,6 +3,8 @@ import asyncio
 import json
 import random
 import time
+import weakref
+from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Any, Generic, List, Optional, Protocol, Tuple, Type, TypeVar
 
@@ -98,44 +100,85 @@ class LLMBackend(Protocol):
         ...
 
 
+_MAX_MODEL_CACHE_SIZE = 8
+_loop_semaphores: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[int, asyncio.Semaphore]]" = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _get_concurrency_semaphore(limit: int) -> asyncio.Semaphore:
+    """Return a bounded Semaphore scoped to the current event loop."""
+    loop = asyncio.get_running_loop()
+    bucket = _loop_semaphores.get(loop)
+    if bucket is None:
+        bucket = {}
+        _loop_semaphores[loop] = bucket
+    sem = bucket.get(limit)
+    if sem is None:
+        sem = asyncio.Semaphore(limit)
+        bucket[limit] = sem
+    return sem
+
+
 class LangChainLLMBackend:
     """Adapter over verified installed LangChain chat models (Gemini default, OpenAI optional).
 
     Always passes max_retries=0 to the SDK so AIClient's bounded retry policy
     has sole deterministic control over attempts and timeouts.
+
+    Reuses model client instances via a small bounded LRU cache to avoid
+    recreating HTTP clients and leaking memory on repeated calls.
     """
 
     def __init__(self, selection: ProviderSelection, cfg: Settings) -> None:
         self._selection = selection
         self._cfg = cfg
+        self._model_cache: "OrderedDict[Tuple[str, str, float, float], Any]" = OrderedDict()
 
     def _build_model(self, *, temperature: float, timeout_seconds: float):
+        cache_key = (
+            self._selection.provider,
+            self._selection.model,
+            round(float(temperature), 3),
+            round(float(timeout_seconds), 2),
+        )
+        cached = self._model_cache.get(cache_key)
+        if cached is not None:
+            self._model_cache.move_to_end(cache_key)
+            return cached
+
         if self._selection.provider == "gemini":
             from langchain_google_genai import ChatGoogleGenerativeAI
 
-            return ChatGoogleGenerativeAI(
+            model = ChatGoogleGenerativeAI(
                 model=self._selection.model,
                 google_api_key=self._cfg.effective_google_api_key,
                 temperature=temperature,
                 timeout=timeout_seconds,
                 max_retries=0,
             )
-        if self._selection.provider == "openai":
+        elif self._selection.provider == "openai":
             from langchain_openai import ChatOpenAI
 
-            return ChatOpenAI(
+            model = ChatOpenAI(
                 model=self._selection.model,
                 api_key=self._cfg.OPENAI_API_KEY,
                 temperature=temperature,
                 timeout=timeout_seconds,
                 max_retries=0,
             )
-        raise AIConfigurationError(
-            f"Unsupported LLM provider: {self._selection.provider}",
-            provider=self._selection.provider,
-            model=self._selection.model,
-            operation="build_model",
-        )
+        else:
+            raise AIConfigurationError(
+                f"Unsupported LLM provider: {self._selection.provider}",
+                provider=self._selection.provider,
+                model=self._selection.model,
+                operation="build_model",
+            )
+
+        self._model_cache[cache_key] = model
+        while len(self._model_cache) > _MAX_MODEL_CACHE_SIZE:
+            self._model_cache.popitem(last=False)
+        return model
 
     async def ainvoke_text(
         self,
@@ -252,19 +295,21 @@ class AIClient:
         )
         timeout = timeout_seconds if timeout_seconds is not None else self._cfg.LLM_TIMEOUT_SECONDS
         retries = max_retries if max_retries is not None else self._cfg.LLM_MAX_RETRIES
+        semaphore = _get_concurrency_semaphore(self._cfg.AI_MAX_CONCURRENCY)
 
         last_error: Optional[AIError] = None
         for attempt in range(1, retries + 2):
             t0 = time.monotonic()
             try:
-                text, raw = await asyncio.wait_for(
-                    self._backend.ainvoke_text(
-                        messages,
-                        temperature=temperature,
-                        timeout_seconds=timeout,
-                    ),
-                    timeout=timeout,
-                )
+                async with semaphore:
+                    text, raw = await asyncio.wait_for(
+                        self._backend.ainvoke_text(
+                            messages,
+                            temperature=temperature,
+                            timeout_seconds=timeout,
+                        ),
+                        timeout=timeout,
+                    )
                 latency_ms = int((time.monotonic() - t0) * 1000)
                 in_tok, out_tok, tot_tok = extract_token_usage(raw)
                 emit_telemetry(
@@ -337,6 +382,7 @@ class AIClient:
         )
         timeout = timeout_seconds if timeout_seconds is not None else self._cfg.LLM_TIMEOUT_SECONDS
         retries = max_retries if max_retries is not None else self._cfg.LLM_MAX_RETRIES
+        semaphore = _get_concurrency_semaphore(self._cfg.AI_MAX_CONCURRENCY)
 
         working_messages = list(base_messages)
         repairs_used = 0
@@ -347,15 +393,16 @@ class AIClient:
             total_attempts += 1
             t0 = time.monotonic()
             try:
-                parsed, raw = await asyncio.wait_for(
-                    self._backend.ainvoke_structured(
-                        working_messages,
-                        schema_cls,
-                        temperature=temperature,
-                        timeout_seconds=timeout,
-                    ),
-                    timeout=timeout,
-                )
+                async with semaphore:
+                    parsed, raw = await asyncio.wait_for(
+                        self._backend.ainvoke_structured(
+                            working_messages,
+                            schema_cls,
+                            temperature=temperature,
+                            timeout_seconds=timeout,
+                        ),
+                        timeout=timeout,
+                    )
                 validated = self._validate_schema(parsed, schema_cls)
                 latency_ms = int((time.monotonic() - t0) * 1000)
                 in_tok, out_tok, tot_tok = extract_token_usage(raw)

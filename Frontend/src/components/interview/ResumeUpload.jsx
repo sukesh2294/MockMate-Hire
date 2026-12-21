@@ -3,7 +3,7 @@ import { motion } from 'framer-motion'
 import { FileText, Upload, Sparkles, CheckCircle2, AlertCircle, X } from 'lucide-react'
 import { Button, Card, CardTitle, Badge, Spinner } from '../ui'
 
-const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024
+const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024
 
 export function ResumeUpload({ onComplete, onAnalyze }) {
   const inputRef = useRef(null)
@@ -22,7 +22,7 @@ export function ResumeUpload({ onComplete, onAnalyze }) {
       return
     }
     if (selected.size > MAX_FILE_SIZE_BYTES) {
-      setError('File exceeds the 10 MB limit. Please upload a smaller PDF.')
+      setError('File exceeds the 5 MB limit. Please upload a smaller PDF.')
       return
     }
     setFile(selected)

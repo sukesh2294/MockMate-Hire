@@ -5,6 +5,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.routes import router as api_router
+from app.api.routes.health import get_process_rss_mb
 from app.core.config import settings
 from app.db.base import Base
 from app.db.session import engine
@@ -15,11 +16,20 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings.validate_startup_config()
-    logger.info("Starting %s with config: %s", settings.PROJECT_NAME, settings.safe_summary())
+    logger.info(
+        "Starting %s (rss_mb=%s) with config: %s",
+        settings.PROJECT_NAME,
+        get_process_rss_mb(),
+        settings.safe_summary(),
+    )
     if settings.ENVIRONMENT != "test":
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
-    yield
+    try:
+        yield
+    finally:
+        logger.info("Shutting down %s; disposing database engine.", settings.PROJECT_NAME)
+        await engine.dispose()
 
 
 app = FastAPI(
@@ -47,6 +57,5 @@ app.include_router(api_router, prefix="/api")
 
 
 @app.get("/health/ping")
-@app.get("/api/health/ping")
 async def ping():
     return {"status": "ok", "message": "pong"}

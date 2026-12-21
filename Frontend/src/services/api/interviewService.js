@@ -2,7 +2,7 @@ import { api } from '../../api/axios'
 
 export const interviewService = {
   async getInterviews() {
-    const response = await api.get('/interviews')
+    const response = await api.get('/interviews/')
     return response.data
   },
 
@@ -12,7 +12,7 @@ export const interviewService = {
   },
 
   async createInterview(data) {
-    const response = await api.post('/interviews', data)
+    const response = await api.post('/interviews/', data)
     return response.data
   },
 

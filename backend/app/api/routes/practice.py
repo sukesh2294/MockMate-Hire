@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai.errors import AIConfigurationError, AIError
 from app.api.deps import get_current_user, get_db_session
 from app.models.practice import PracticeSession
 from app.schemas.practice import (
@@ -28,37 +29,41 @@ async def start_practice_session(
     current_user: UserRead = Depends(get_current_user),
     db: AsyncSession = Depends(get_db_session),
 ):
-    """Initiates a new AI Mock Practice Session and returns generated questions."""
-    # Create PracticeSession DB entry
+    """Initiate a new AI Mock Practice Session; generate questions before committing DB row."""
+    try:
+        questions = await practice_service.generate_practice_questions(
+            db=db,
+            candidate_id=current_user.id,
+            topic=payload.topic,
+            difficulty=payload.difficulty,
+            use_resume_context=payload.use_resume_context,
+            total_questions=payload.total_questions,
+        )
+    except (AIConfigurationError, AIError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="AI question generation is temporarily unavailable. Please try again shortly.",
+        ) from exc
+
     session_obj = PracticeSession(
         id=str(uuid.uuid4()),
         candidate_id=current_user.id,
         topic=payload.topic,
         difficulty=payload.difficulty,
         use_resume_context=payload.use_resume_context,
-        total_questions=payload.total_questions,
-        status="active"
+        total_questions=len(questions),
+        status="active",
     )
     db.add(session_obj)
     await db.commit()
     await db.refresh(session_obj)
-
-    # Generate questions (using resume context if enabled)
-    questions = await practice_service.generate_practice_questions(
-        db=db,
-        candidate_id=current_user.id,
-        topic=payload.topic,
-        difficulty=payload.difficulty,
-        use_resume_context=payload.use_resume_context,
-        total_questions=payload.total_questions
-    )
 
     return PracticeStartResponse(
         session_id=session_obj.id,
         topic=session_obj.topic,
         difficulty=session_obj.difficulty,
         questions=questions,
-        total_questions=len(questions)
+        total_questions=len(questions),
     )
 
 
@@ -69,29 +74,31 @@ async def evaluate_answer(
     db: AsyncSession = Depends(get_db_session),
 ):
     """Evaluates candidate's practice response on Technical Accuracy, STAR Clarity, Keywords & Model Answer."""
-    # Verify session exists
     stmt = select(PracticeSession).where(
         PracticeSession.id == payload.session_id,
-        PracticeSession.candidate_id == current_user.id
+        PracticeSession.candidate_id == current_user.id,
     )
-    res = await db.execute(stmt)
-    sess = res.scalars().first()
+    sess = (await db.execute(stmt)).scalars().first()
 
     if not sess:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="Practice session not found or access denied."
+            detail="Practice session not found or access denied.",
         )
 
-    evaluation = await practice_service.evaluate_practice_answer(
-        db=db,
-        session_id=sess.id,
-        question_text=payload.question_text,
-        candidate_answer=payload.candidate_answer,
-        topic=sess.topic
-    )
-
-    return evaluation
+    try:
+        return await practice_service.evaluate_practice_answer(
+            db=db,
+            session_id=sess.id,
+            question_text=payload.question_text,
+            candidate_answer=payload.candidate_answer,
+            topic=sess.topic,
+        )
+    except (AIConfigurationError, AIError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="AI answer evaluation is temporarily unavailable. Please try again shortly.",
+        ) from exc
 
 
 @router.get("/history", response_model=List[PracticeHistoryItem])

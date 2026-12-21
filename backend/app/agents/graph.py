@@ -1,78 +1,110 @@
 # graph.py
-from dotenv import load_dotenv
-import os
 import asyncio
-from typing import TypedDict, Annotated, Sequence
+import logging
+import os
+import threading
 from operator import add as add_messages
+from typing import Annotated, Optional, Sequence, TypedDict
 
-from langgraph.graph import StateGraph, END
-from langchain_core.messages import BaseMessage, SystemMessage, HumanMessage, ToolMessage, AIMessage
-from langchain_google_genai import ChatGoogleGenerativeAI, GoogleGenerativeAIEmbeddings
-
-from langchain_community.document_loaders import PyPDFLoader
-from langchain_text_splitters import RecursiveCharacterTextSplitter
+from dotenv import load_dotenv
 from langchain_chroma import Chroma
+from langchain_community.document_loaders import PyPDFLoader
+from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import tool
+from langchain_google_genai import ChatGoogleGenerativeAI, GoogleGenerativeAIEmbeddings
+from langchain_text_splitters import RecursiveCharacterTextSplitter
+from langgraph.graph import END, StateGraph
+
+from app.core.config import settings
+
+logger = logging.getLogger(__name__)
 
 load_dotenv()
 load_dotenv(".env")
 load_dotenv(".env.local")
 
-# Cached global vectorstore
-_vectorstore = None
+# Thread-safe cached global vectorstore
+_vectorstore: Optional[Chroma] = None
+_vectorstore_lock = threading.Lock()
 
 
-def get_vectorstore() -> Chroma:
+def get_vectorstore() -> Optional[Chroma]:
     global _vectorstore
+    if not settings.ENABLE_COMPANY_RAG:
+        return None
     if _vectorstore is not None:
         return _vectorstore
 
-    embeddings = GoogleGenerativeAIEmbeddings(model="models/embedding-001")
-    
-    base_dir = os.path.dirname(os.path.dirname(__file__))
-    pdf_path = os.getenv("COMPANY_PDF_PATH", os.path.join(base_dir, "rag", "TechCompanyInfo.pdf"))
-    persist_directory = os.getenv("CHROMA_DIR", os.path.join(base_dir, "rag", "chroma_store"))
+    with _vectorstore_lock:
+        if _vectorstore is not None:
+            return _vectorstore
 
-    if os.path.exists(persist_directory) and len(os.listdir(persist_directory)) > 0:
-        print(f"Loading cached company vectorstore from {persist_directory}")
-        _vectorstore = Chroma(
-            persist_directory=persist_directory,
-            embedding_function=embeddings,
-            collection_name="company_info",
+        embedding_model = settings.GEMINI_EMBEDDING_MODEL or "gemini-embedding-001"
+        embeddings = GoogleGenerativeAIEmbeddings(
+            model=embedding_model,
+            google_api_key=settings.effective_google_api_key,
         )
-    else:
-        print(f"No cache found. Indexing company PDF from {pdf_path}")
-        if not os.path.exists(pdf_path):
-            raise FileNotFoundError(
-                f"PDF file not found: {pdf_path}. Please set COMPANY_PDF_PATH environment variable."
+
+        base_dir = os.path.dirname(os.path.dirname(__file__))
+        pdf_path = settings.COMPANY_PDF_PATH or os.getenv(
+            "COMPANY_PDF_PATH", os.path.join(base_dir, "rag", "TechCompanyInfo.pdf")
+        )
+        persist_directory = settings.CHROMA_DIR or os.getenv(
+            "CHROMA_DIR", os.path.join(base_dir, "rag", "chroma_store")
+        )
+
+        if os.path.exists(persist_directory) and len(os.listdir(persist_directory)) > 0:
+            logger.info("Loading cached company vectorstore from %s", persist_directory)
+            _vectorstore = Chroma(
+                persist_directory=persist_directory,
+                embedding_function=embeddings,
+                collection_name="company_info",
             )
-        pages = PyPDFLoader(pdf_path).load()
-        text_splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=200)
-        pages_split = text_splitter.split_documents(pages)
-        os.makedirs(persist_directory, exist_ok=True)
-        _vectorstore = Chroma.from_documents(
-            documents=pages_split,
-            embedding=embeddings,
-            persist_directory=persist_directory,
-            collection_name="company_info",
-        )
-    return _vectorstore
+        else:
+            logger.info("No cache found. Indexing company PDF from %s", pdf_path)
+            if not os.path.exists(pdf_path):
+                raise FileNotFoundError(
+                    f"PDF file not found: {pdf_path}. Please set COMPANY_PDF_PATH environment variable."
+                )
+            pages = PyPDFLoader(pdf_path).load()
+            text_splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=200)
+            pages_split = text_splitter.split_documents(pages)
+            os.makedirs(persist_directory, exist_ok=True)
+            _vectorstore = Chroma.from_documents(
+                documents=pages_split,
+                embedding=embeddings,
+                persist_directory=persist_directory,
+                collection_name="company_info",
+            )
+        return _vectorstore
 
 
 def create_workflow(session_id: str, candidate_id: str, questions_list: list[str]):
-    # 1. Model set to active Gemini model
-    model_name = os.getenv("GEMINI_MODEL", "gemini-3.6-flash")
+    model_name = (settings.GEMINI_MODEL or os.getenv("GEMINI_MODEL") or "").strip()
+    if not model_name:
+        raise ValueError(
+            "GEMINI_MODEL is not configured. Set GEMINI_MODEL explicitly (e.g. gemini-3.5-flash-lite)."
+        )
     llm = ChatGoogleGenerativeAI(
         model=model_name,
+        google_api_key=settings.effective_google_api_key,
         temperature=0.7,
+        timeout=settings.VOICE_LLM_TIMEOUT_SECONDS,
+        max_retries=1,
     )
 
     vectorstore = get_vectorstore()
-    retriever = vectorstore.as_retriever(search_type="similarity", search_kwargs={"k": 2})
+    retriever = (
+        vectorstore.as_retriever(search_type="similarity", search_kwargs={"k": 2})
+        if vectorstore is not None
+        else None
+    )
 
     @tool
     async def company_info_tool(query: str) -> str:
         """Searches the company information document and returns relevant chunks about the company."""
+        if retriever is None:
+            return "Company knowledge base is currently disabled for this deployment."
         docs = await asyncio.to_thread(retriever.invoke, query)
         if not docs:
             return "No relevant information found in the company documents."

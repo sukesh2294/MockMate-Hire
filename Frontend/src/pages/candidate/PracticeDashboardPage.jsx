@@ -9,6 +9,7 @@ import { MockInterviewRoom } from '../../components/practice/MockInterviewRoom'
 import { QuizFlashcards } from '../../components/practice/QuizFlashcards'
 import { PracticeAnalytics } from '../../components/practice/PracticeAnalytics'
 import { practiceService } from '../../services/api/practiceService'
+import { useToast } from '../../hooks/useToast'
 
 const DOMAINS = [
   {
@@ -49,6 +50,7 @@ const DOMAINS = [
 ]
 
 export default function PracticeDashboardPage() {
+  const { addToast } = useToast()
   const [selectedDomain, setSelectedDomain] = useState('Python Backend')
   const [difficulty, setDifficulty] = useState('Intermediate')
   const [useResumeContext, setUseResumeContext] = useState(true)
@@ -69,8 +71,7 @@ export default function PracticeDashboardPage() {
       })
       setActiveSession(data)
     } catch (err) {
-      console.error('Failed to start practice session:', err)
-      alert(err.message || 'Failed to initiate practice session.')
+      addToast(err.message || 'Failed to initiate practice session.', 'error')
     } finally {
       setStartingSession(false)
     }

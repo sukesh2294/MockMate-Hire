@@ -27,6 +27,7 @@ import {
 } from '../../components/ui'
 import { interviewService } from '../../services/api/interviewService'
 import { candidateService } from '../../services/api/candidateService'
+import { practiceService } from '../../services/api/practiceService'
 
 export default function CandidateDashboardPage() {
   const { user } = useUser()
@@ -34,6 +35,7 @@ export default function CandidateDashboardPage() {
   const [interviews, setInterviews] = useState([])
   const [resumeVersions, setResumeVersions] = useState([])
   const [resumeLoaded, setResumeLoaded] = useState(false)
+  const [hasPracticeHistory, setHasPracticeHistory] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
   const [refreshKey, setRefreshKey] = useState(0)
@@ -52,8 +54,12 @@ export default function CandidateDashboardPage() {
         .getResumeVersions()
         .then((res) => (Array.isArray(res) ? res : res?.versions || []))
         .catch(() => null),
+      practiceService
+        .getPracticeHistory()
+        .then((res) => (Array.isArray(res) ? res : []))
+        .catch(() => null),
     ])
-      .then(([interviewData, versionData]) => {
+      .then(([interviewData, versionData, practiceData]) => {
         if (!active) return
         setInterviews(Array.isArray(interviewData) ? interviewData : [])
         if (versionData !== null) {
@@ -61,6 +67,9 @@ export default function CandidateDashboardPage() {
           setResumeLoaded(true)
         } else {
           setResumeLoaded(false)
+        }
+        if (practiceData !== null) {
+          setHasPracticeHistory(practiceData.length > 0)
         }
       })
       .catch((err) => {
@@ -92,7 +101,7 @@ export default function CandidateDashboardPage() {
     },
     {
       label: 'Try a practice interview session',
-      done: false,
+      done: hasPracticeHistory,
       optional: true,
       to: '/candidate/practice',
       cta: 'Practice',

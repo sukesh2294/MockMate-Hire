@@ -32,7 +32,7 @@ import {
 import { useToast } from '../../hooks/useToast'
 import { candidateService } from '../../services/api/candidateService'
 
-const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024
+const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024
 
 function formatFileSize(bytes) {
   if (!bytes && bytes !== 0) return '—'
@@ -106,7 +106,7 @@ export default function ResumeManagementPage() {
       return
     }
     if (file.size > MAX_FILE_SIZE_BYTES) {
-      setUploadError('File exceeds the 10 MB upload limit.')
+      setUploadError('File exceeds the 5 MB upload limit.')
       return
     }
     setSelectedFile(file)
@@ -218,7 +218,7 @@ export default function ResumeManagementPage() {
                 Drag and drop your PDF resume
               </p>
               <p className="text-xs text-text-muted mt-1">
-                or click to browse · PDF up to 10 MB
+                or click to browse · PDF up to 5 MB
               </p>
               <input
                 ref={inputRef}

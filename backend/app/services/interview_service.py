@@ -41,8 +41,12 @@ async def create_interview(db: AsyncSession, recruiter_id: str, payload: Intervi
         )
     db.add_all(questions)
     await db.commit()
-    await db.refresh(interview)
-    return interview
+    refreshed = await db.execute(
+        select(Interview)
+        .options(selectinload(Interview.questions))
+        .where(Interview.id == interview.id)
+    )
+    return refreshed.scalars().one()
 
 
 async def get_interview_by_id(db: AsyncSession, interview_id: str) -> Interview | None:

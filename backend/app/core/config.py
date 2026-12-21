@@ -26,6 +26,20 @@ class Settings(BaseSettings):
     LIVEKIT_URL: str = Field(..., min_length=1)
     LIVEKIT_TOKEN_TTL_MINUTES: int = Field(default=30, ge=1, le=240)
 
+    # Database pool configuration (applied for non-SQLite engines such as PostgreSQL)
+    DB_POOL_SIZE: int = Field(default=5, ge=1, le=50)
+    DB_MAX_OVERFLOW: int = Field(default=5, ge=0, le=50)
+    DB_POOL_RECYCLE_SECONDS: int = Field(default=1800, ge=60, le=86400)
+
+    # LiveKit worker runtime tuning (defaults tuned for low-memory containers like Render 512 MB)
+    LIVEKIT_JOB_EXECUTOR: Literal["thread", "process"] = "thread"
+    LIVEKIT_NUM_IDLE_PROCESSES: int = Field(default=0, ge=0, le=8)
+    LIVEKIT_LOAD_THRESHOLD: float = Field(default=0.85, ge=0.1, le=10.0)
+    LIVEKIT_JOB_MEMORY_WARN_MB: float = Field(default=350.0, ge=100.0, le=16384.0)
+    LIVEKIT_JOB_MEMORY_LIMIT_MB: float = Field(default=0.0, ge=0.0, le=16384.0)
+    LIVEKIT_MAX_CONCURRENT_JOBS: int = Field(default=1, ge=1, le=16)
+    ENABLE_COMPANY_RAG: bool = True
+
     # Storage & upload constraints
     RESUME_STORAGE_DIR: str = "./storage/resumes"
     MAX_RESUME_SIZE_BYTES: int = Field(default=5 * 1024 * 1024, ge=1024, le=50 * 1024 * 1024)
@@ -44,11 +58,12 @@ class Settings(BaseSettings):
     GEMINI_MODEL: Optional[str] = None
     GEMINI_EMBEDDING_MODEL: str = "gemini-embedding-001"
 
-    # AI client timeout & retry bounds (seconds / attempts)
+    # AI client timeout, concurrency & retry bounds (seconds / attempts)
     LLM_TIMEOUT_SECONDS: float = Field(default=30.0, ge=1.0, le=120.0)
     VOICE_LLM_TIMEOUT_SECONDS: float = Field(default=12.0, ge=1.0, le=60.0)
     LLM_MAX_RETRIES: int = Field(default=2, ge=0, le=5)
     LLM_RETRY_BACKOFF_SECONDS: float = Field(default=0.5, ge=0.0, le=10.0)
+    AI_MAX_CONCURRENCY: int = Field(default=4, ge=1, le=32)
 
     OPENAI_API_KEY: Optional[str] = None
     OPENAI_MODEL: str = "gpt-4o-mini"

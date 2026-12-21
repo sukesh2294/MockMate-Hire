@@ -161,6 +161,11 @@ async def test_concurrent_resume_uploads_on_disposable_sqlite(tmp_path: Path):
 async def test_interview_and_practice_read_switched_active_resume(
     api_client: AsyncClient, db_session: AsyncSession, seeded_users, set_auth_user
 ):
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    from app.services import practice_service
+    from app.services.practice_service import _GeneratedQuestionsSchema
+
     cand = seeded_users["cand_a"]
     rec = seeded_users["rec_a"]
     interview = Interview(
@@ -178,17 +183,35 @@ async def test_interview_and_practice_read_switched_active_resume(
     v1 = await create_resume_version(db_session, cand.id, _analysis("v1", ["Kubernetes"], "Built Kubernetes clusters"))
     await create_resume_version(db_session, cand.id, _analysis("v2", ["Rust"], "Built Rust engines"))
 
-    # Active is v2 -> practice question fallback references Rust
-    qs_v2 = await generate_practice_questions(db_session, cand.id, topic="Python Backend", use_resume_context=True, total_questions=3)
-    assert "Rust" in qs_v2[0].question_text
+    captured_prompts: list[str] = []
 
-    # Switch back to v1 -> both practice and interview analysis see Kubernetes
-    await set_active_resume_version(db_session, cand.id, v1.id)
-    skills, _ = await get_active_resume_skills_and_text(db_session, cand.id)
-    assert skills == ["Kubernetes"]
+    async def _fake_generate(messages, schema_cls, **_kwargs):
+        prompt_text = "\n".join(str(m.content) for m in messages)
+        captured_prompts.append(prompt_text)
+        skill = "Rust" if "Rust" in prompt_text else "Kubernetes"
+        res = MagicMock()
+        res.data = _GeneratedQuestionsSchema(
+            questions=[f"Tell me about {skill}.", "Q2", "Q3"]
+        )
+        return res
 
-    qs_v1 = await generate_practice_questions(db_session, cand.id, topic="Python Backend", use_resume_context=True, total_questions=3)
-    assert "Kubernetes" in qs_v1[0].question_text
+    fake_client = MagicMock()
+    fake_client.generate_structured = AsyncMock(side_effect=_fake_generate)
+
+    with patch.object(practice_service, "_get_practice_ai_client", return_value=fake_client):
+        # Active is v2 -> practice prompt & generated question receive Rust
+        qs_v2 = await generate_practice_questions(db_session, cand.id, topic="Python Backend", use_resume_context=True, total_questions=3)
+        assert "Rust" in captured_prompts[-1]
+        assert "Rust" in qs_v2[0].question_text
+
+        # Switch back to v1 -> both practice and interview analysis see Kubernetes
+        await set_active_resume_version(db_session, cand.id, v1.id)
+        skills, _ = await get_active_resume_skills_and_text(db_session, cand.id)
+        assert skills == ["Kubernetes"]
+
+        qs_v1 = await generate_practice_questions(db_session, cand.id, topic="Python Backend", use_resume_context=True, total_questions=3)
+        assert "Kubernetes" in captured_prompts[-1]
+        assert "Kubernetes" in qs_v1[0].question_text
 
     set_auth_user(cand)
     analysis_res = await api_client.post(

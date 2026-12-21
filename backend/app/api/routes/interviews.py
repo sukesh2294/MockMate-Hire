@@ -115,14 +115,40 @@ async def get_activity_endpoint(
     current_user: UserRead = Depends(require_recruiter),
     db: AsyncSession = Depends(get_db_session),
 ):
-    return [
-        {"month": "Jan", "interviews": 2, "completed": 1},
-        {"month": "Feb", "interviews": 3, "completed": 2},
-        {"month": "Mar", "interviews": 4, "completed": 3},
-        {"month": "Apr", "interviews": 5, "completed": 4},
-        {"month": "May", "interviews": 8, "completed": 6},
-        {"month": "Jun", "interviews": 12, "completed": 10},
-    ]
+    """Aggregate real interview & completion counts by month (no mock data)."""
+    interview_stmt = select(Interview.created_at).where(Interview.recruiter_id == current_user.id)
+    interview_rows = (await db.execute(interview_stmt)).scalars().all()
+
+    completed_stmt = (
+        select(InterviewSession.started_at)
+        .join(Interview, Interview.id == InterviewSession.interview_id)
+        .where(
+            Interview.recruiter_id == current_user.id,
+            InterviewSession.status == "completed",
+        )
+    )
+    completed_rows = (await db.execute(completed_stmt)).scalars().all()
+
+    buckets: dict[str, dict] = {}
+    for dt in interview_rows:
+        if dt is None:
+            continue
+        key = dt.strftime("%Y-%m")
+        entry = buckets.setdefault(
+            key, {"month": dt.strftime("%b %Y"), "interviews": 0, "completed": 0}
+        )
+        entry["interviews"] += 1
+
+    for dt in completed_rows:
+        if dt is None:
+            continue
+        key = dt.strftime("%Y-%m")
+        entry = buckets.setdefault(
+            key, {"month": dt.strftime("%b %Y"), "interviews": 0, "completed": 0}
+        )
+        entry["completed"] += 1
+
+    return [buckets[key] for key in sorted(buckets.keys())[-6:]]
 
 
 @router.get("/dashboard/performance")
@@ -130,12 +156,21 @@ async def get_performance_endpoint(
     current_user: UserRead = Depends(require_recruiter),
     db: AsyncSession = Depends(get_db_session),
 ):
+    """Aggregate real candidate report scores by role (no mock category scores)."""
+    stmt = (
+        select(Interview.role, func.avg(Report.overall_score))
+        .join(InterviewSession, InterviewSession.interview_id == Interview.id)
+        .join(Report, Report.session_id == InterviewSession.id)
+        .where(Interview.recruiter_id == current_user.id)
+        .group_by(Interview.role)
+        .order_by(func.avg(Report.overall_score).desc())
+        .limit(8)
+    )
+    rows = (await db.execute(stmt)).all()
     return [
-        {"category": "Technical", "score": 85},
-        {"category": "Communication", "score": 90},
-        {"category": "Confidence", "score": 80},
-        {"category": "Fluency", "score": 88},
-        {"category": "Clarity", "score": 86},
+        {"category": role, "score": round(float(avg_score), 1)}
+        for role, avg_score in rows
+        if avg_score is not None
     ]
 
 

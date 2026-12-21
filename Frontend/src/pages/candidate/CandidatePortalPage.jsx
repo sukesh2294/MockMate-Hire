@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Camera, Mic, Monitor, CheckCircle, XCircle, AlertTriangle, Play, ChevronRight } from 'lucide-react'
@@ -9,6 +9,7 @@ import { BrandLogo } from '../../components/brand/BrandLogo'
 import { ResumeUpload } from '../../components/interview/ResumeUpload'
 import { useMediaPermissions } from '../../hooks/useMediaPermissions'
 import { candidateService } from '../../services/api/candidateService'
+import { interviewService } from '../../services/api/interviewService'
 
 const STEPS = ['Welcome', 'Permissions', 'Resume']
 
@@ -58,6 +59,27 @@ export default function CandidatePortalPage() {
   } = useMediaPermissions()
   const [step, setStep] = useState(0)
   const [agreed, setAgreed] = useState(false)
+  const [interview, setInterview] = useState(null)
+  const [interviewError, setInterviewError] = useState('')
+
+  useEffect(() => {
+    let active = true
+    if (!id) return undefined
+    interviewService
+      .getInterviewById(id)
+      .then((data) => {
+        if (active) {
+          setInterview(data)
+          setInterviewError('')
+        }
+      })
+      .catch((err) => {
+        if (active) setInterviewError(err?.message || 'Unable to load interview details.')
+      })
+    return () => {
+      active = false
+    }
+  }, [id])
 
   const handleResumeComplete = (result) => {
     const analysis = result?.resume || result || {}
@@ -91,12 +113,23 @@ export default function CandidatePortalPage() {
         <AnimatePresence mode="wait">
           {step === 0 && (
             <motion.div key="welcome" initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -20 }}>
-              <Badge variant="primary" className="mb-4">Interview ID: {id?.toUpperCase()}</Badge>
-              <h1 className="text-3xl font-bold text-text-primary mb-3">Welcome to AI Interview</h1>
+              <Badge variant="primary" className="mb-4">
+                {interview?.title || `Interview ID: ${id?.toUpperCase()}`}
+              </Badge>
+              <h1 className="text-3xl font-bold text-text-primary mb-3">
+                {interview?.role ? `Welcome to ${interview.role} Interview` : 'Welcome to AI Interview'}
+              </h1>
               <p className="text-text-tertiary leading-relaxed mb-8">
-                You&apos;re about to begin an AI-powered screening interview for a Frontend Developer role.
-                Our AI interviewer will guide you through personalized questions based on your resume.
+                {interview?.role
+                  ? `You're about to begin an AI-powered screening interview for the ${interview.role} role. Our AI interviewer will guide you through personalized questions based on your resume.`
+                  : "You're about to begin an AI-powered screening interview. Our AI interviewer will guide you through personalized questions based on your resume."}
               </p>
+              {interviewError && (
+                <div role="alert" className="flex items-center gap-2 p-3 mb-6 rounded-lg bg-error/10 text-error text-sm">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span>{interviewError}</span>
+                </div>
+              )}
 
               <Card className="mb-8">
                 <CardTitle className="mb-4">What to Expect</CardTitle>
@@ -108,7 +141,7 @@ export default function CandidatePortalPage() {
                 </ul>
               </Card>
 
-              <Button size="lg" className="w-full" icon={Play} onClick={() => setStep(1)}>
+              <Button size="lg" className="w-full" icon={Play} disabled={Boolean(interviewError)} onClick={() => setStep(1)}>
                 Start Interview
               </Button>
             </motion.div>

@@ -51,7 +51,7 @@ export function PracticeAnalytics() {
   if (!analytics) return null
 
   const {
-    overall_readiness = 70,
+    overall_readiness = 0,
     sessions_completed = 0,
     questions_answered = 0,
     weak_areas = [],
@@ -59,6 +59,15 @@ export function PracticeAnalytics() {
     topic_scores = {},
     recent_sessions = [],
   } = analytics
+  const topicEntries = Object.entries(topic_scores)
+  const readinessLabel =
+    sessions_completed === 0 && questions_answered === 0
+      ? 'No sessions yet'
+      : overall_readiness >= 75
+        ? 'Interview Ready'
+        : overall_readiness >= 50
+          ? 'Building Momentum'
+          : 'Getting Started'
 
   return (
     <div className="space-y-6">
@@ -72,7 +81,7 @@ export function PracticeAnalytics() {
             <div className="flex items-baseline gap-2">
               <span className="text-4xl font-extrabold text-text-primary">{overall_readiness}%</span>
               <span className="text-xs text-success font-medium flex items-center">
-                <TrendingUp className="w-3.5 h-3.5 mr-0.5 inline" /> Interview Ready
+                <TrendingUp className="w-3.5 h-3.5 mr-0.5 inline" /> {readinessLabel}
               </span>
             </div>
             <p className="text-xs text-text-tertiary mt-2">
@@ -114,11 +123,15 @@ export function PracticeAnalytics() {
                   <CheckCircle2 className="w-3.5 h-3.5" /> Strong Domains
                 </span>
                 <div className="flex flex-wrap gap-1.5 pt-1">
-                  {strong_areas.map((sa, i) => (
-                    <Badge key={i} variant="success" className="text-[10px]">
-                      {sa}
-                    </Badge>
-                  ))}
+                  {strong_areas.length > 0 ? (
+                    strong_areas.map((sa, i) => (
+                      <Badge key={i} variant="success" className="text-[10px]">
+                        {sa}
+                      </Badge>
+                    ))
+                  ) : (
+                    <span className="text-[11px] text-text-muted">Complete a session to identify strengths</span>
+                  )}
                 </div>
               </div>
 
@@ -127,11 +140,15 @@ export function PracticeAnalytics() {
                   <AlertCircle className="w-3.5 h-3.5" /> Focus Areas
                 </span>
                 <div className="flex flex-wrap gap-1.5 pt-1">
-                  {weak_areas.map((wa, i) => (
-                    <Badge key={i} variant="warning" className="text-[10px]">
-                      {wa}
-                    </Badge>
-                  ))}
+                  {weak_areas.length > 0 ? (
+                    weak_areas.map((wa, i) => (
+                      <Badge key={i} variant="warning" className="text-[10px]">
+                        {wa}
+                      </Badge>
+                    ))
+                  ) : (
+                    <span className="text-[11px] text-text-muted">No weak areas recorded yet</span>
+                  )}
                 </div>
               </div>
             </div>
@@ -145,22 +162,28 @@ export function PracticeAnalytics() {
         </h3>
 
         <div className="space-y-3 pt-2">
-          {Object.entries(topic_scores).map(([top, val]) => (
-            <div key={top} className="space-y-1">
-              <div className="flex items-center justify-between text-xs font-medium">
-                <span className="text-text-primary">{top}</span>
-                <span className="text-text-secondary">{val}%</span>
+          {topicEntries.length === 0 ? (
+            <p className="text-xs text-text-muted">
+              No topic scores yet. Complete a practice session to see your real proficiency breakdown.
+            </p>
+          ) : (
+            topicEntries.map(([top, val]) => (
+              <div key={top} className="space-y-1">
+                <div className="flex items-center justify-between text-xs font-medium">
+                  <span className="text-text-primary">{top}</span>
+                  <span className="text-text-secondary">{val}%</span>
+                </div>
+                <div className="w-full h-2 bg-bg-subtle rounded-full overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all duration-500 ${
+                      val >= 75 ? 'bg-success' : val >= 60 ? 'bg-brand-primary' : 'bg-warning'
+                    }`}
+                    style={{ width: `${val}%` }}
+                  />
+                </div>
               </div>
-              <div className="w-full h-2 bg-bg-subtle rounded-full overflow-hidden">
-                <div
-                  className={`h-full rounded-full transition-all duration-500 ${
-                    val >= 75 ? 'bg-success' : val >= 60 ? 'bg-brand-primary' : 'bg-warning'
-                  }`}
-                  style={{ width: `${val}%` }}
-                />
-              </div>
-            </div>
-          ))}
+            ))
+          )}
         </div>
       </Card>
 

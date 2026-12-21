@@ -2,7 +2,7 @@ import { api } from '../../api/axios'
 
 export const candidateService = {
   async getCandidates() {
-    const response = await api.get('/candidates')
+    const response = await api.get('/candidates/')
     return response.data
   },
 
